@@ -3,6 +3,7 @@ import type { HeatPoint } from '../../lib/heatmap'
 
 const METERS_PER_MILE = 1609.344
 const EARTH_CIRCUMFERENCE_M = 40_075_016.686
+const PANE = 'corridor-heat'
 
 /**
  * Canvas layer that paints each forecast point as a soft radial blob sized in real miles.
@@ -26,7 +27,11 @@ export class CorridorHeatLayer extends L.Layer {
     const canvas = L.DomUtil.create('canvas', 'leaflet-zoom-hide') as HTMLCanvasElement
     canvas.style.pointerEvents = 'none'
     canvas.style.position = 'absolute'
-    map.getPanes().overlayPane.appendChild(canvas)
+    // Below the overlay pane (400) so heat never tints the risk colours of the route lines.
+    const pane = map.getPane(PANE) ?? map.createPane(PANE)
+    pane.style.zIndex = '350'
+    pane.style.pointerEvents = 'none'
+    pane.appendChild(canvas)
     this.canvas = canvas
     map.on('moveend zoomend resize viewreset', this.reset, this)
     this.reset()

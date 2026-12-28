@@ -7,7 +7,7 @@ import hashlib
 from django.conf import settings
 from django.core.cache import cache
 
-from routing.services.http import request_json
+from routing.services.http import parsing, request_json
 
 PROVIDER = "Photon geocoding"
 GEOCODE_CACHE_SECONDS = 24 * 60 * 60
@@ -30,13 +30,14 @@ def search(query: str, limit: int = MAX_RESULTS) -> list[dict]:
     )
     results = []
     seen = set()
-    for feature in body.get("features", []):
-        lon, lat = feature["geometry"]["coordinates"][:2]
-        label = format_label(feature.get("properties", {}))
-        if not label or label in seen:
-            continue
-        seen.add(label)
-        results.append({"label": label, "lat": lat, "lon": lon})
+    with parsing(PROVIDER):
+        for feature in body.get("features", []):
+            lon, lat = feature["geometry"]["coordinates"][:2]
+            label = format_label(feature.get("properties", {}))
+            if not label or label in seen:
+                continue
+            seen.add(label)
+            results.append({"label": label, "lat": lat, "lon": lon})
     cache.set(key, results, GEOCODE_CACHE_SECONDS)
     return results
 

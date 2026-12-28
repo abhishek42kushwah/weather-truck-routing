@@ -165,13 +165,13 @@ A strict lexicographic comparison, with no weighted score:
 | **Average risk** | Mileage-weighted mean of checkpoint severity scores (Low = 0 … No Travel = 4). |
 | **Comparison precision** | Miles compared at 0.1 mi, average risk at 0.001, time at 1 s, so tiny floating-point differences in the geometry can't decide the ranking. Exact ties keep the routing engine's order. |
 | **Wind metric** | Sustained 10 m wind speed is classified. Gusts are shown for context only. |
-| **Rain intensity** | Open-Meteo `rain + showers` (large-scale + convective), the accumulation over the preceding hour = in/hr. |
+| **Rain intensity** | Open-Meteo `rain + showers` (large-scale + convective), the accumulation over the preceding hour = in/hr. If either part is missing, the checkpoint is unavailable. The sum is rounded to 6 decimals only to remove floating-point noise at the thresholds. |
 | **Value at ETA** | Wind is interpolated linearly between hours. Rain and snow use the hourly accumulation whose interval contains the ETA. |
 | **ETAs** | Valhalla's per-maneuver travel times, spread along each maneuver's geometry. ETAs **do not include rest breaks or HOS limits**. |
 | **Departure timezone** | The entered date/time is read as **local time at the origin** (timezone from Open-Meteo). All ETAs are shown in that timezone. |
 | **Departure window** | From now (30 min grace) up to 14 days ahead. Checkpoints reached after the forecast horizon (23:00 UTC on day 16) are marked unavailable, **never filled with other data**. |
-| **Fewer than 3 routes** | If Valhalla returns fewer alternates, the app asks it for preference variants (shortest distance, avoid tolls, fewer highways). Each is a real engine result with a label saying how it was made. Near-duplicates (≥ 90% shared geometry) are dropped. If 3 distinct routes still aren't found, the UI says so. |
-| **Heatmap time axis** | The slider runs from T+0 (the departure hour) to T+48 h. The map also shows where the truck is expected to be at the selected hour. |
+| **Fewer than 3 routes** | If Valhalla returns fewer alternates, the app asks it for preference variants (shortest distance, a different corridor forced by closing points on the primary route, avoid tolls, fewer highways). Each is a real engine result with a label saying how it was made. Near-duplicates (≥ 85% of road miles in common) are dropped. If 3 distinct routes still aren't found, the UI says so. |
+| **Heatmap time axis** | The slider runs from T+0 (the departure hour) to T+48 h. Frames sit on whole hours. The map also shows where the truck is expected to be at that clock time. |
 | **Heatmap meaning** | Raw weather intensity colored with the same threshold bands (sent by the API, defined only in the risk engine). Load rules apply to checkpoint risk, not the heatmap. |
 | **Checkpoint markers** | Drawn for the selected route only, to keep the map readable. Every route's line is colored by its checkpoint risk. |
 
@@ -240,7 +240,7 @@ Error codes: `validation_error` (400), `invalid_trip` (400, e.g. departure in th
 
 ## Environment variables
 
-See [`.env.example`](.env.example). The main ones:
+See [`.env.example`](.env.example) for the full list. The app does not load `.env` files: set these in the shell or on the hosting platform. The main ones:
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -252,7 +252,8 @@ See [`.env.example`](.env.example). The main ones:
 | `VALHALLA_URL` / `PHOTON_URL` / `OPEN_METEO_URL` | public endpoints | Point to self-hosted or paid instances. |
 | `OPEN_METEO_API_KEY` | empty | Only for Open-Meteo's commercial endpoint. |
 | `HTTP_TIMEOUT_SECONDS` | `20` | Per provider request (routing allows 45 s). |
-| `API_RATE_LIMIT` | `60/min` | DRF anonymous throttle per IP. |
+| `API_RATE_LIMIT` | `60/min` | DRF anonymous throttle per IP, counted per worker process. |
+| `NUM_PROXIES` | unset | Number of trusted reverse proxies. **Set it in production**: while unset, a caller can evade the throttle by forging `X-Forwarded-For`. Too low a value makes all users share one limit. |
 | `VITE_API_BASE_URL` | empty | Build-time. Empty = same origin. |
 | `VITE_TILE_URL` | OSM tiles | Build-time basemap URL. |
 
@@ -263,9 +264,9 @@ Secrets stay on the server. The frontend only talks to this backend.
 ## Testing
 
 ```bash
-cd backend && DJANGO_DEBUG=true python -m pytest     # 114 tests
+cd backend && DJANGO_DEBUG=true python -m pytest     # 125 tests
 cd backend && ruff check . && ruff format --check .
-cd frontend && npm test                               # 52 tests (Vitest + Testing Library)
+cd frontend && npm test                               # 59 tests (Vitest + Testing Library)
 cd frontend && npm run lint && npm run build          # oxlint, tsc strict, Vite build
 ```
 
@@ -308,7 +309,9 @@ One container serves both the API and the built SPA (WhiteNoise), backed by Post
   are real engine results under different preferences, and the UI says when fewer than 3 distinct routes exist.
 - **Public endpoint fair use:** Valhalla, Photon and Open-Meteo's free tier have rate limits
   (Open-Meteo: 600 calls/min, 10,000/day, where each location counts as a call). One analysis
-  uses ~3 routing calls and one weather call per 50 checkpoints. Caching reduces repeat calls.
+  uses 2–5 routing calls. Its weather cost is one call per unique checkpoint plus up to 180 for the heatmap:
+  about 260 for Dallas → Atlanta at 25 mi, so the free tier covers roughly two new trips a minute and 35–40 a day.
+  When the limit is hit the app says so and the heatmap offers a retry.
 - **Forecast horizon:** about 15 days. Later checkpoints are marked unavailable, and those routes
   aren't recommended.
 - **Point forecasts, not radar:** the heatmap samples about 180 points across the corridor (≈ every

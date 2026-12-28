@@ -21,6 +21,15 @@ export function truckPositionAt(route: RouteOption, hoursAfterDeparture: number)
   return [last.lat, last.lon]
 }
 
+/**
+ * Trip time at a forecast frame. Frames sit on whole hours, so the first one starts up to an
+ * hour before departure; until then the truck is still at the origin.
+ */
+export function hoursIntoTrip(departureUtc: string, frameStartUtc: string | undefined, frame: number): number {
+  const lead = frameStartUtc ? (Date.parse(departureUtc) - Date.parse(frameStartUtc)) / 3_600_000 : 0
+  return Math.max(0, frame - lead)
+}
+
 /** Point roughly `fraction` of the way along a route's drawn geometry (for map labels). */
 export function pointAlong(route: RouteOption, fraction: number): [number, number] | null {
   const seg = route.segments[Math.min(route.segments.length - 1, Math.floor(route.segments.length * fraction))]

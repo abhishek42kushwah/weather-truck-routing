@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from routing.risk.engine import classify_rain
 from routing.services.weather import ceil_hour, floor_hour, forecast_limit, parse_series
 from routing.tests.factories import series
 
@@ -56,6 +57,23 @@ def test_parse_series_sums_rain_and_showers():
     assert s.start == START
     assert s.rain_in[0] == pytest.approx(0.11)
     assert s.rain_in[1] is None
+
+
+def _liquid(rain, showers):
+    hourly = {"time": ["2026-12-28T00:00"], "rain": [rain], "showers": [showers]}
+    return parse_series({"hourly": hourly}).rain_in[0]
+
+
+@pytest.mark.parametrize("total, level", [(100, "Moderate"), (250, "High"), (500, "Severe"), (1000, "Severe")])
+def test_rain_sum_on_a_threshold_is_not_shifted_by_float_noise(total, level):
+    for part in range(total + 1):
+        value = _liquid(part / 1000, (total - part) / 1000)
+        assert classify_rain(value).label == level
+
+
+def test_partially_missing_rain_is_unknown_not_zero():
+    assert _liquid(None, 0.0) is None
+    assert _liquid(0.0, None) is None
 
 
 def test_hour_rounding_helpers():

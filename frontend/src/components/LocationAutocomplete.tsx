@@ -21,7 +21,7 @@ export function LocationAutocomplete({ label, value, onChange, error, placeholde
   const [active, setActive] = useState(0)
   const debounced = useDebouncedValue(text, 300)
   const searching = open && !value && debounced.trim().length >= 3
-  const { data: results = [], isFetching, isError } = useGeocode(searching ? debounced : '')
+  const { data: results = [], isFetching, isError, isPlaceholderData } = useGeocode(searching ? debounced : '')
 
   // Keep the input in sync when the parent supplies a place (e.g. a shared trip loads).
   const [syncedLabel, setSyncedLabel] = useState(value?.label)
@@ -36,8 +36,10 @@ export function LocationAutocomplete({ label, value, onChange, error, placeholde
     setOpen(false)
   }
 
+  const showList = searching && (results.length > 0 || isError || (!isFetching && debounced === text))
+
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!open || results.length === 0) return
+    if (!showList || results.length === 0) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setActive((a) => (a + 1) % results.length)
@@ -45,17 +47,14 @@ export function LocationAutocomplete({ label, value, onChange, error, placeholde
       e.preventDefault()
       setActive((a) => (a - 1 + results.length) % results.length)
     } else if (e.key === 'Enter') {
-      const place = results[active]
-      if (place) {
-        e.preventDefault()
-        choose(place)
-      }
+      e.preventDefault()
+      // Suggestions still on screen from the previous query must not be picked for the new text.
+      const place = isPlaceholderData || debounced !== text ? undefined : results[active]
+      if (place) choose(place)
     } else if (e.key === 'Escape') {
       setOpen(false)
     }
   }
-
-  const showList = searching && (results.length > 0 || isError || (!isFetching && debounced === text))
 
   return (
     <div className="relative">
@@ -75,6 +74,7 @@ export function LocationAutocomplete({ label, value, onChange, error, placeholde
           aria-expanded={showList}
           aria-controls={listId}
           aria-autocomplete="list"
+          aria-activedescendant={showList && results[active] ? `${id}-option-${active}` : undefined}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? `${id}-error` : undefined}
           autoComplete="off"
@@ -108,6 +108,7 @@ export function LocationAutocomplete({ label, value, onChange, error, placeholde
           {results.map((place, i) => (
             <li
               key={`${place.lat},${place.lon}`}
+              id={`${id}-option-${i}`}
               role="option"
               aria-selected={i === active}
               className={`cursor-pointer px-3 py-2 ${i === active ? 'bg-brand-50 text-brand-700' : 'text-slate-700'}`}

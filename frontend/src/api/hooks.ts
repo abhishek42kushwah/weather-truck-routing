@@ -9,14 +9,11 @@ export const queryKeys = {
   reverse: (lat: number, lon: number) => ['reverse', lat, lon] as const,
 }
 
-export function useAnalyzeTrip(onSuccess: (analysis: TripAnalysis) => void) {
+export function useAnalyzeTrip() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (payload: TripAnalysisRequest) => api.analyzeTrip(payload),
-    onSuccess: (analysis) => {
-      client.setQueryData(queryKeys.trip(analysis.id), analysis)
-      onSuccess(analysis)
-    },
+    onSuccess: (analysis: TripAnalysis) => client.setQueryData(queryKeys.trip(analysis.id), analysis),
   })
 }
 

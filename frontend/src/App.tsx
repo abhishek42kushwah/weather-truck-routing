@@ -1,7 +1,8 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
+import { Toaster } from 'react-hot-toast'
 import { useAnalyzeTrip, useHeatmap, useTrip } from './api/hooks'
 import { ApiError } from './api/client'
-import type { TripAnalysis } from './api/types'
+import type { TripAnalysis, TripAnalysisRequest } from './api/types'
 import { CheckpointDetails } from './components/CheckpointDetails'
 import { CheckpointList } from './components/CheckpointList'
 import { EmptyState } from './components/EmptyState'
@@ -11,9 +12,16 @@ import { RecommendationPanel } from './components/RecommendationPanel'
 import { RouteCard } from './components/RouteCard'
 import { TripForm } from './components/TripForm'
 import { Spinner } from './components/ui/Spinner'
+import { dismissError, showError } from './lib/toast'
 import { readTripIdFromUrl, writeTripIdToUrl } from './lib/url'
-import { mapServerErrors } from './lib/validation'
+import { mapServerErrors, type TripFormErrors } from './lib/validation'
 import { useTripStore } from './store/tripStore'
+
+/** Errors the form shows next to its own inputs; everything else goes to a toast. */
+function formErrors(error: Error | null): TripFormErrors | undefined {
+  const fields = error instanceof ApiError ? mapServerErrors(error.fieldErrors()) : {}
+  return Object.keys(fields).length > 0 ? fields : undefined
+}
 
 const RouteMap = lazy(() => import('./components/map/RouteMap').then((m) => ({ default: m.RouteMap })))
 
@@ -30,29 +38,53 @@ export default function App() {
   const selectCheckpoint = useTripStore((s) => s.selectCheckpoint)
   const [formKey, setFormKey] = useState(0)
 
+  const analyze = useAnalyzeTrip()
+  const resetAnalyze = analyze.reset
+
   // Restore a shared/bookmarked analysis from ?trip=<id>, and follow browser navigation.
   useEffect(() => {
-    const sync = () => setAnalysis(readTripIdFromUrl())
+    const sync = () => {
+      resetAnalyze()
+      dismissError()
+      setAnalysis(readTripIdFromUrl())
+    }
     sync()
     window.addEventListener('popstate', sync)
     return () => window.removeEventListener('popstate', sync)
-  }, [setAnalysis])
+  }, [setAnalysis, resetAnalyze])
 
   const trip = useTrip(analysisId)
   const heatmap = useHeatmap(trip.data ? analysisId : null)
-  const analyze = useAnalyzeTrip((analysis) => {
-    setAnalysis(analysis.id, defaultRouteId(analysis))
-    writeTripIdToUrl(analysis.id)
-  })
+  // Per-call callbacks are dropped by reset(), so leaving a trip abandons its pending re-analysis.
+  const submitTrip = (req: TripAnalysisRequest) => {
+    dismissError()
+    analyze.mutate(req, {
+      onSuccess: (result) => {
+        setAnalysis(result.id, defaultRouteId(result))
+        writeTripIdToUrl(result.id)
+      },
+      onError: (error) => {
+        if (!formErrors(error)) showError(error, { onRetry: () => submitTrip(req) })
+      },
+    })
+  }
+
+  const { error: tripError, refetch: refetchTrip } = trip
+  useEffect(() => {
+    if (!tripError) return
+    const missing = tripError instanceof ApiError && tripError.status === 404
+    showError(tripError, {
+      title: 'Could not load this trip',
+      message: missing ? 'The link may be incorrect, or the trip no longer exists.' : undefined,
+      onRetry: () => void refetchTrip(),
+    })
+  }, [tripError, refetchTrip])
 
   const analysis = trip.data
   useEffect(() => {
     if (analysis && !selectedRouteId) selectRoute(defaultRouteId(analysis) ?? '')
   }, [analysis, selectedRouteId, selectRoute])
 
-  const analyzeError = analyze.error instanceof ApiError ? analyze.error : null
-  const serverFieldErrors = analyzeError ? mapServerErrors(analyzeError.fieldErrors()) : undefined
-  const hasFieldErrors = serverFieldErrors && Object.keys(serverFieldErrors).length > 0
   const selectedRoute = analysis?.routes.find((r) => r.id === selectedRouteId)
   const checkpoint =
     selectedRoute && selectedCheckpoint?.routeId === selectedRoute.id
@@ -63,11 +95,16 @@ export default function App() {
     setAnalysis(null)
     writeTripIdToUrl(null)
     analyze.reset()
+    dismissError()
     setFormKey((k) => k + 1)
   }
 
   return (
     <div className="flex min-h-full flex-col lg:h-full">
+      <Toaster
+        position="top-right"
+        containerStyle={{ top: 72 }} // below the header, so "New trip" stays clickable
+      />
       <Header analysis={analysis} onNewTrip={newTrip} />
       <div className="flex flex-1 flex-col lg:min-h-0 lg:flex-row">
         <aside className="order-2 w-full shrink-0 space-y-4 border-slate-200 bg-slate-50 p-4 lg:order-1 lg:w-[420px] lg:overflow-y-auto lg:border-r">
@@ -77,24 +114,14 @@ export default function App() {
               key={`${formKey}-${analysis?.id ?? 'new'}`}
               initial={analysis?.request}
               isPending={analyze.isPending}
-              serverErrors={hasFieldErrors ? serverFieldErrors : undefined}
-              onSubmit={(req) => analyze.mutate(req)}
+              serverErrors={formErrors(analyze.error)}
+              onSubmit={submitTrip}
             />
-            {analyze.error && !hasFieldErrors && (
-              <p role="alert" className="mt-3 rounded-md bg-red-50 px-3 py-2 text-xs text-red-800 ring-1 ring-red-200">
-                {analyze.error.message}
-              </p>
-            )}
           </section>
 
           {trip.isLoading && (
             <p className="flex items-center gap-2 text-sm text-slate-500">
               <Spinner /> Loading trip…
-            </p>
-          )}
-          {trip.error && (
-            <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-800 ring-1 ring-red-200">
-              Could not load this trip: {trip.error.message}
             </p>
           )}
 
@@ -154,8 +181,9 @@ export default function App() {
             <div className="border-b border-slate-200 bg-slate-50 p-3 lg:absolute lg:bottom-3 lg:right-3 lg:z-[1000] lg:w-[620px] lg:border-0 lg:bg-transparent lg:p-0">
               <ForecastPanel
                 heatmap={heatmap.data}
-                isLoading={heatmap.isLoading}
+                isLoading={heatmap.isFetching}
                 error={heatmap.error}
+                onRetry={() => void heatmap.refetch()}
                 timeZone={analysis.timezone}
                 departureUtc={analysis.departure_utc}
               />

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { useTripStore } from './store/tripStore'
-import { analysis } from './test/fixtures'
+import { analysis, heatmap } from './test/fixtures'
 import { jsonResponse, renderWithQuery } from './test/render'
 
 vi.mock('./components/map/RouteMap', () => ({ RouteMap: () => <div data-testid="map" /> }))
@@ -54,6 +54,34 @@ describe('App', () => {
     await userEvent.click(screen.getByRole('button', { name: /find safest route/i }))
     vi.useRealTimers()
     expect(await screen.findByRole('alert')).toHaveTextContent('Valhalla routing: request timed out')
+
+    // An upstream failure may be transient, so the same trip can be resubmitted from the toast.
+    const analyzeCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/analyze/')).length
+    expect(analyzeCalls()).toBe(1)
+    await userEvent.click(screen.getByRole('button', { name: /try again/i }))
+    await waitFor(() => expect(analyzeCalls()).toBe(2))
+  })
+
+  it('abandons a pending re-analysis when New trip is pressed', async () => {
+    const trip = analysis()
+    window.history.replaceState(null, '', `/?trip=${trip.id}`)
+    let finish: (r: Response) => void = () => {}
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.includes('/analyze/')) return new Promise((resolve) => (finish = resolve))
+      return Promise.resolve(jsonResponse({ data: url.includes('/heatmap/') ? heatmap() : trip }))
+    })
+    renderWithQuery(<App />)
+    await screen.findByText(/Route A · Fastest truck route/)
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-05T08:00:00') })
+    await userEvent.click(screen.getByRole('button', { name: /find safest route/i }))
+    vi.useRealTimers()
+    await screen.findByRole('button', { name: /analyzing/i })
+    await userEvent.click(screen.getByRole('button', { name: /new trip/i }))
+    finish(jsonResponse({ data: { ...trip, id: '7b0c0d1e-1111-4a5b-9c9d-aaaaaaaaaaaa' } }, 201))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(useTripStore.getState().analysisId).toBeNull()
+    expect(window.location.search).toBe('')
   })
 
   it('shows a load error for unknown trips', async () => {
@@ -61,5 +89,8 @@ describe('App', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ error: { code: 'not_found', message: 'Not found.', details: {} } }, 404))
     renderWithQuery(<App />)
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not load this trip/i)
+    expect(screen.queryByRole('button', { name: /try again/i })).not.toBeInTheDocument() // retrying a 404 is pointless
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })
 })

@@ -72,3 +72,16 @@ def test_distinct_routes_are_kept():
     routing._add_if_distinct(routes, b)
     assert len(routes) == 2
     assert routing.overlap_ratio(a, b) == 0
+
+
+def test_overlap_is_measured_in_miles_not_shape_points():
+    # 95 mi of shared interstate (few points), then 5 mi through different, densely mapped streets.
+    trunk = [(35.0 + i * 0.1, -100.0) for i in range(11)]
+    a, b = straight_route(100), straight_route(100)
+    for route, side in ((a, 1), (b, -1)):
+        route.shape = trunk + [(36.0, -100.0 + side * i * 0.0002) for i in range(1, 200)]
+        route.cum_mi = [i * 9.5 for i in range(11)] + [95 + i * 5 / 199 for i in range(1, 200)]
+    assert routing.overlap_ratio(a, b) == pytest.approx(0.95)
+    routes = [a]
+    routing._add_if_distinct(routes, b)
+    assert routes == [a]

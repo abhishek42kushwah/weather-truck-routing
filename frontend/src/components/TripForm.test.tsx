@@ -64,6 +64,21 @@ describe('TripForm', () => {
     expect(request.departure_local).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:00$/)
   })
 
+  it('does not pick a stale suggestion when Enter is pressed right after retyping', async () => {
+    mockGeocoder()
+    const user = userEvent.setup()
+    renderWithQuery(<TripForm isPending={false} onSubmit={vi.fn()} />)
+    const origin = screen.getByLabelText('Origin')
+    await user.type(origin, 'Chic')
+    await screen.findByRole('option', { name: 'Chicago, Illinois' }, { timeout: 2000 })
+    await user.clear(origin)
+    await user.type(origin, 'Denv{Enter}')
+    expect(origin).toHaveValue('Denv')
+    await screen.findByRole('option', { name: 'Denver, Colorado' }, { timeout: 2000 })
+    await user.keyboard('{Enter}')
+    expect(origin).toHaveValue('Denver, Colorado')
+  })
+
   it('defaults to 25-mile checkpoints', () => {
     renderWithQuery(<TripForm isPending={false} onSubmit={vi.fn()} />)
     expect(screen.getByRole('button', { name: '25 mi' })).toHaveAttribute('aria-pressed', 'true')

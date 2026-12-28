@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 from routing.exceptions import ExternalServiceError
 from routing.models import TripAnalysis
 from routing.services import routing
-from routing.services.http import request_json
+from routing.services.http import get_session, request_json
 
 ANALYZE_URL = "/api/trips/analyze/"
 
@@ -114,6 +114,28 @@ def test_request_json_maps_timeout_to_external_error():
     assert "timed out" in str(excinfo.value)
 
 
+def test_unreachable_provider_does_not_log_api_key(caplog):
+    with mock.patch("routing.services.http.get_session") as session:
+        session.return_value.request.side_effect = requests.ConnectionError("url: /v1/forecast?apikey=SECRET")
+        with pytest.raises(ExternalServiceError):
+            request_json("Open-Meteo weather", "GET", "https://example.invalid")
+    assert caplog.records
+    assert all("SECRET" not in str(vars(r).get("error")) for r in caplog.records)
+
+
+def test_retry_after_header_cannot_stall_a_request():
+    retries = get_session().get_adapter("https://example.invalid").max_retries
+    assert retries.respect_retry_after_header is False
+
+
+@pytest.mark.parametrize("body", [{}, {"trip": None}, {"trip": {"legs": [{}]}}])
+def test_malformed_routing_response_is_an_upstream_error(monkeypatch, body):
+    cache.clear()
+    monkeypatch.setattr(routing, "request_json", lambda *a, **k: body)
+    with pytest.raises(ExternalServiceError):
+        routing.get_routes((35.0, -100.0), (35.1, -100.0))
+
+
 def test_valhalla_no_path_maps_to_no_route(monkeypatch):
     def fake_request_json(*args, **kwargs):
         raise ExternalServiceError(
@@ -127,7 +149,7 @@ def test_valhalla_no_path_maps_to_no_route(monkeypatch):
         routing.get_routes((0.0, 0.0), (1.0, 1.0))
 
 
-def test_valhalla_distance_limit_has_actionable_message(monkeypatch):
+def test_valhalla_distance_limit_message_is_written_for_drivers(monkeypatch):
     def fake_request_json(*args, **kwargs):
         raise ExternalServiceError(
             routing.PROVIDER,
@@ -139,24 +161,28 @@ def test_valhalla_distance_limit_has_actionable_message(monkeypatch):
         )
 
     monkeypatch.setattr(routing, "request_json", fake_request_json)
-    with pytest.raises(routing.NoRouteFoundError, match="VALHALLA_URL"):
+    with pytest.raises(routing.NoRouteFoundError, match=r"about 2,7\d\d miles") as excinfo:
         routing.get_routes((47.6, -122.3), (25.8, -80.2))
+    assert "VALHALLA" not in excinfo.value.message.upper()
 
 
 def test_variant_failure_keeps_existing_routes(monkeypatch):
     cache.clear()
     calls = {"n": 0}
 
-    def fake_request(origin, destination, *, alternates, costing_options):
+    def fake_request(origin, destination, *, alternates, costing_options, exclude=None):
         calls["n"] += 1
-        if costing_options:
+        if costing_options or exclude:
             raise ExternalServiceError(routing.PROVIDER, "service unreachable")
         return [_valhalla_trip()]
 
     monkeypatch.setattr(routing, "_request", fake_request)
     routes = routing.get_routes((35.0, -100.0), (35.1, -100.0))
     assert len(routes) == 1
-    assert calls["n"] == 1 + len(routing.VARIANTS)
+    per_attempt = 1 + len(routing.VARIANTS) + 1  # primary, variants, alternate corridor
+    assert calls["n"] == per_attempt
+    routing.get_routes((35.0, -100.0), (35.1, -100.0))
+    assert calls["n"] == 2 * per_attempt  # a list cut short by a provider failure is not cached
 
 
 def _valhalla_trip():

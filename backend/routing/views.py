@@ -31,6 +31,7 @@ def _analysis_payload(analysis: TripAnalysis) -> dict:
 
 
 @api_view(["GET"])
+@throttle_classes([])  # a throttled health check would make the platform restart the service
 def health(request):
     return Response({"data": {"status": "ok"}})
 

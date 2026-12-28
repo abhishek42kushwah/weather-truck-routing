@@ -1,18 +1,20 @@
 import L from 'leaflet'
-import { useEffect, useMemo, useRef } from 'react'
-import { CircleMarker, MapContainer, Pane, Polyline, TileLayer, Tooltip, useMap } from 'react-leaflet'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { CircleMarker, MapContainer, Pane, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet'
 import type { Heatmap, RouteOption, TripAnalysis, WeatherLayer } from '../../api/types'
 import { formatDuration, formatMiles, formatTime } from '../../lib/format'
 import { buildFrame } from '../../lib/heatmap'
+import { LABEL_OFFSET, placeLabels, type LabelDirection } from '../../lib/labels'
 import { riskStyle } from '../../lib/risk'
-import { pointAlong, truckPositionAt } from '../../lib/route'
+import { hoursIntoTrip, pointAlong, truckPositionAt } from '../../lib/route'
 import { useTripStore } from '../../store/tripStore'
 import { CorridorHeatLayer } from './CorridorHeatLayer'
 
 const US_CENTER: [number, number] = [39.5, -98.35]
-const TILE_URL = import.meta.env.VITE_TILE_URL ?? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+// `||`, not `??`: the Dockerfile's build args default these to an empty string.
+const TILE_URL = import.meta.env.VITE_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 const TILE_ATTRIBUTION =
-  import.meta.env.VITE_TILE_ATTRIBUTION ??
+  import.meta.env.VITE_TILE_ATTRIBUTION ||
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 
 function FitToAnalysis({ analysis }: { analysis: TripAnalysis | undefined }) {
@@ -79,17 +81,88 @@ function RouteLine({ route, selected, recommended }: { route: RouteOption; selec
   )
 }
 
-function RouteLabel({ route, index, timeZone, recommended }: { route: RouteOption; index: number; timeZone: string; recommended: boolean }) {
-  const at = pointAlong(route, [0.5, 0.38, 0.62][index] ?? 0.5)
-  if (!at) return null
+// Middle of the route first, then outwards, so labels stay central when there is room.
+const LABEL_FRACTIONS = Array.from({ length: 37 }, (_, i) => 0.05 + i * 0.025).sort(
+  (a, b) => Math.abs(a - 0.5) - Math.abs(b - 0.5),
+)
+const LABEL_HEIGHT = 28
+const LABEL_CHAR_WIDTH = 6.2 // slightly generous for the 11px label font
+const TOOLTIP_MARGIN = 6 // Leaflet's own gap between an anchor and its tooltip
+const LABEL_TOOLTIP_OFFSET: Record<LabelDirection, [number, number]> = {
+  top: [0, TOOLTIP_MARGIN - LABEL_OFFSET],
+  bottom: [0, LABEL_OFFSET - TOOLTIP_MARGIN],
+  left: [TOOLTIP_MARGIN - LABEL_OFFSET, 0],
+  right: [LABEL_OFFSET - TOOLTIP_MARGIN, 0],
+}
+const TRUCK_LABEL = { width: 104, height: 48 } // marker plus the label under it
+
+interface RouteLabelsProps {
+  routes: RouteOption[]
+  timeZone: string
+  recommendedId: string | null
+  truck: [number, number] | null
+}
+
+function RouteLabels({ routes, timeZone, recommendedId, truck }: RouteLabelsProps) {
+  // Pixel positions change with the view, so labels are placed again after every pan, zoom and resize.
+  const [, setView] = useState(0)
+  const refresh = () => setView((n) => n + 1)
+  const map = useMapEvents({ moveend: refresh, zoomend: refresh, resize: refresh })
+
+  const labels = useMemo(
+    () =>
+      [...routes]
+        // Placed first, so the recommended route gets the best spot.
+        .sort((a, b) => Number(b.id === recommendedId) - Number(a.id === recommendedId))
+        .map((route) => ({
+          id: route.id,
+          text: `${route.id === recommendedId ? ' ★' : ''} · ${formatMiles(route.distance_mi)} · ${formatDuration(route.duration_s)} · ETA ${formatTime(route.arrival_utc, timeZone)}`,
+          points: LABEL_FRACTIONS.map((f) => pointAlong(route, f)).filter((p) => p !== null),
+        })),
+    [routes, timeZone, recommendedId],
+  )
+
+  const size = map.getSize()
+  const truckAt = truck && map.latLngToContainerPoint(truck)
+  const placements = placeLabels(
+    labels.map((l) => ({
+      id: l.id,
+      width: (l.id.length + l.text.length) * LABEL_CHAR_WIDTH + 16,
+      height: LABEL_HEIGHT,
+      anchors: l.points.map((p) => map.latLngToContainerPoint(p)),
+    })),
+    { width: size.x, height: size.y },
+    truckAt ? [{ left: truckAt.x - TRUCK_LABEL.width / 2, top: truckAt.y - 8, ...TRUCK_LABEL }] : [],
+  )
+
   return (
-    <CircleMarker center={at} radius={0} pathOptions={{ opacity: 0, fillOpacity: 0 }} interactive={false}>
-      <Tooltip permanent direction="top" offset={[0, -6]} className="route-label">
-        <strong>{route.id}</strong>
-        {recommended && ' ★'} · {formatMiles(route.distance_mi)} · {formatDuration(route.duration_s)} · ETA{' '}
-        {formatTime(route.arrival_utc, timeZone)}
-      </Tooltip>
-    </CircleMarker>
+    <>
+      {labels.map((label) => {
+        const placement = placements.get(label.id)
+        const at = placement && label.points[placement.anchor]
+        if (!at) return null
+        return (
+          // Leaflet reads a tooltip's direction only on creation, hence the key.
+          <CircleMarker
+            key={`${label.id}-${placement.anchor}-${placement.direction}`}
+            center={at}
+            radius={0}
+            pathOptions={{ opacity: 0, fillOpacity: 0 }}
+            interactive={false}
+          >
+            <Tooltip
+              permanent
+              direction={placement.direction}
+              offset={LABEL_TOOLTIP_OFFSET[placement.direction]}
+              className="route-label"
+            >
+              <strong>{label.id}</strong>
+              {label.text}
+            </Tooltip>
+          </CircleMarker>
+        )
+      })}
+    </>
   )
 }
 
@@ -137,7 +210,10 @@ export function RouteMap({ analysis, heatmap }: Props) {
   const recommendedId = analysis?.recommendation.route_id ?? null
   // Draw the selected route last so it sits on top.
   const ordered = [...routes].sort((a, b) => Number(a.id === selectedRouteId) - Number(b.id === selectedRouteId))
-  const truck = selected ? truckPositionAt(selected, forecastHour) : null
+  const truck =
+    selected && analysis
+      ? truckPositionAt(selected, hoursIntoTrip(analysis.departure_utc, heatmap?.start_utc, forecastHour))
+      : null
   const origin = analysis?.request.origin
   const destination = analysis?.request.destination
 
@@ -150,10 +226,9 @@ export function RouteMap({ analysis, heatmap }: Props) {
       {ordered.map((route) => (
         <RouteLine key={route.id} route={route} selected={route.id === selectedRouteId} recommended={route.id === recommendedId} />
       ))}
-      {analysis &&
-        routes.map((route, i) => (
-          <RouteLabel key={route.id} route={route} index={i} timeZone={analysis.timezone} recommended={route.id === recommendedId} />
-        ))}
+      {analysis && (
+        <RouteLabels routes={analysis.routes} timeZone={analysis.timezone} recommendedId={recommendedId} truck={truck} />
+      )}
       {selected && analysis && <CheckpointMarkers route={selected} timeZone={analysis.timezone} />}
       {origin && (
         <CircleMarker center={[origin.lat, origin.lon]} radius={8} pane="checkpoints" pathOptions={{ color: '#fff', weight: 3, fillColor: '#0f172a', fillOpacity: 1 }}>

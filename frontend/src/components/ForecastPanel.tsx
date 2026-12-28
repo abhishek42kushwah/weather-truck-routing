@@ -21,11 +21,12 @@ interface Props {
   heatmap: Heatmap | undefined
   isLoading: boolean
   error: Error | null
+  onRetry?: () => void
   timeZone: string
   departureUtc: string
 }
 
-export function ForecastPanel({ heatmap, isLoading, error, timeZone, departureUtc }: Props) {
+export function ForecastPanel({ heatmap, isLoading, error, onRetry, timeZone, departureUtc }: Props) {
   const hour = useTripStore((s) => s.forecastHour)
   const setHour = useTripStore((s) => s.setForecastHour)
   const layer = useTripStore((s) => s.heatLayer)
@@ -111,7 +112,14 @@ export function ForecastPanel({ heatmap, isLoading, error, timeZone, departureUt
       </div>
 
       {error ? (
-        <p className="mt-2 text-xs text-red-600">Heatmap unavailable: {error.message}</p>
+        <p role="status" className="mt-2 text-xs text-red-600">
+          Heatmap unavailable: {error.message}{' '}
+          {onRetry && (
+            <button type="button" onClick={onRetry} disabled={isLoading} className="font-semibold underline">
+              Retry
+            </button>
+          )}
+        </p>
       ) : (
         activeLayer &&
         heatmap && (

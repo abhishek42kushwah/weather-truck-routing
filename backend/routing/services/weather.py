@@ -31,7 +31,7 @@ from django.core.cache import cache
 
 from routing.exceptions import ExternalServiceError
 from routing.services.geo import LatLon
-from routing.services.http import request_json
+from routing.services.http import parsing, request_json
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +166,7 @@ def _fetch_chunk(points: list[LatLon], start: datetime, end: datetime) -> dict[L
     return {p: parse_series(loc) for p, loc in zip(points, locations, strict=True)}
 
 
+@parsing(PROVIDER)
 def parse_series(location: dict) -> HourlySeries:
     hourly = location["hourly"]
     times = hourly["time"]
@@ -175,9 +176,10 @@ def parse_series(location: dict) -> HourlySeries:
         return tuple(hourly.get(name) or [None] * len(times))
 
     rain, showers = col("rain"), col("showers")
-    liquid = tuple(
-        None if r is None and s is None else (r or 0.0) + (s or 0.0) for r, s in zip(rain, showers, strict=True)
-    )
+    # Either component missing means the total is unknown, not zero. Rounding to 6 decimals only
+    # removes binary noise from the addition (0.01 + 0.09 == 0.0999…), which would otherwise drop
+    # a value sitting exactly on a threshold into the lower band; the provider sends 3 decimals.
+    liquid = tuple(None if r is None or s is None else round(r + s, 6) for r, s in zip(rain, showers, strict=True))
     return HourlySeries(
         start=first,
         wind_mph=col("wind_speed_10m"),
