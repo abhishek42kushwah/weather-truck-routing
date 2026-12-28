@@ -1,0 +1,319 @@
+# RouteSafe — Weather-Aware Truck Routing
+
+A React + Django web app that helps a truck driver pick the safest route. It weighs the
+forecast weather at each point the truck will reach, the load weight, and the travel time.
+
+For a trip (origin, destination, departure time, load weight) the app:
+
+1. Generates up to **3 real truck routes** from a routing engine.
+2. Places **checkpoints every 10 / 25 / 50 miles** (25 by default) and estimates the **truck's arrival time at each one**.
+3. Fetches the **hourly forecast for that place at that arrival time**: wind, rain and snow.
+4. Classifies each checkpoint with the assessment's **risk table and load rules**.
+5. **Recommends a route** using a strict priority order: fewest Severe miles → fewest High miles → lowest average risk → shortest time.
+6. Shows the routes, checkpoints, risk levels, ETAs and route summaries on a map, plus a **corridor weather heatmap with a 0–48 h forecast slider**.
+
+---
+
+## Contents
+
+- [Quick start](#quick-start)
+- [Architecture](#architecture)
+- [External APIs](#external-apis)
+- [Business rules](#business-rules-as-implemented)
+- [Decisions where the assessment is silent](#decisions-where-the-assessment-is-silent)
+- [API reference](#api-reference)
+- [Environment variables](#environment-variables)
+- [Testing](#testing)
+- [Deployment](#deployment)
+- [Known limitations](#known-limitations)
+
+---
+
+## Quick start
+
+Requirements: Python 3.12+, Node 20+. No API keys are needed: every provider has a free public endpoint.
+
+```bash
+# Backend (http://127.0.0.1:8000)
+cd backend
+python -m venv .venv
+.venv/Scripts/activate            # Windows;  source .venv/bin/activate on macOS/Linux
+pip install -r requirements-dev.txt
+export DJANGO_DEBUG=true          # PowerShell: $env:DJANGO_DEBUG="true"
+python manage.py migrate
+python manage.py runserver
+
+# Frontend dev server (http://localhost:5173, proxies /api to :8000)
+cd frontend
+npm install
+npm run dev
+```
+
+Single-server mode (as in production): run `npm run build` in `frontend/`. Django then serves
+the built app at `http://127.0.0.1:8000/`.
+
+---
+
+## Architecture
+
+```
+frontend/ (React 19 · TypeScript · Vite · Tailwind 4 · react-leaflet · TanStack Query · Zustand)
+  src/api/          typed API client, response contracts, query hooks
+  src/lib/          pure logic: validation, formatting, heatmap banding, truck position
+  src/store/        Zustand UI state (selected route/checkpoint, forecast hour, layer)
+  src/components/   form, route cards, checkpoint list/details, forecast panel
+  src/components/map/  RouteMap + CorridorHeatLayer (custom canvas layer)
+
+backend/ (Django 5.2 · Django REST Framework)
+  routing/risk/engine.py           pure risk engine (thresholds + load rules), no I/O
+  routing/services/routing.py      Valhalla truck routes, alternatives, de-duplication
+  routing/services/geocoding.py    Photon search + reverse geocoding
+  routing/services/weather.py      Open-Meteo hourly forecasts, ETA sampling, timezone
+  routing/services/checkpoints.py  checkpoint placement, ETAs, mile coverage
+  routing/services/route_risk.py   per-checkpoint evaluation, per-route aggregation
+  routing/services/recommendation.py  lexicographic ranking, No Travel exclusion
+  routing/services/trip_analysis.py   orchestration + response building
+  routing/services/heatmap.py      corridor sampling, 49 hourly frames
+  routing/services/http.py         shared session: timeouts, retries, error mapping
+  routing/views.py                 thin DRF views; serializers.py validates input
+```
+
+**Request flow for `POST /api/trips/analyze/`:**
+
+```
+validate input ─▶ resolve origin timezone ─▶ departure → UTC
+      ─▶ Valhalla: primary + alternates  ║  first variant (in parallel)
+      ─▶ de-duplicate routes, request more variants only if < 3
+      ─▶ checkpoints per route (distance, ETA, mile coverage)
+      ─▶ one batched Open-Meteo fetch for all checkpoints (departure → last arrival)
+      ─▶ risk per checkpoint ─▶ summary per route ─▶ recommendation
+      ─▶ persist TripAnalysis (shareable via ?trip=<id>) ─▶ JSON
+```
+
+The heatmap is a separate request (`GET /api/trips/<id>/heatmap/`). The route results
+appear first, and the corridor forecast loads in the background. All 49 hourly frames arrive in one
+response, so moving the slider never waits on the network. Each slider change just redraws one
+`requestAnimationFrame`-batched canvas.
+
+**Persistence.** One `TripAnalysis` row per analysis (request + result as JSON). It makes
+results shareable by URL and lets the heatmap endpoint reuse the analyzed routes. Provider
+responses are cached in Django's cache (routes 30 min, weather 30 min, geocoding 24 h).
+
+---
+
+## External APIs
+
+| Purpose | Provider | Why |
+|---|---|---|
+| Routing | **Valhalla** (FOSSGIS public server) | Real **truck** costing; native `alternates`; per-maneuver times that make checkpoint ETAs reflect road speeds. No key. |
+| Weather | **Open-Meteo** forecast API | Hourly `wind_speed_10m`, `rain`, `showers`, `snowfall` in mph/inches; up to 16 days; many locations per request; resolves timezones. No key. |
+| Geocoding | **Photon** (komoot) | Built for search-as-you-type. Nominatim's usage policy forbids autocomplete. No key. |
+| Basemap | OpenStreetMap tiles | Configurable through `VITE_TILE_URL` (CARTO's free tiles now require a key). |
+
+Every provider URL can be changed through environment variables, so self-hosted instances
+can be used in production.
+
+---
+
+## Business rules as implemented
+
+### Risk thresholds (`backend/routing/risk/engine.py`)
+
+| Condition | Low | Moderate | High | Severe | No Travel |
+|---|---|---|---|---|---|
+| Wind (mph) | < 25 | 25 ≤ w < 35 | 35 ≤ w < 45 | 45 ≤ w < 55 | **≥ 55** |
+| Rain (in/hr) | < 0.10 | 0.10 ≤ r < 0.25 | 0.25 ≤ r < 0.50 | 0.50 ≤ r ≤ 1.00 | **> 1.00** |
+| Snow (in/hr) | < 0.5 | 0.5 ≤ s < 1.0 | 1.0 ≤ s < 2.0 | 2.0 ≤ s ≤ 3.0 | **> 3.0** |
+
+The assessment's ranges share endpoints (e.g. "0.10–0.25" and "0.25–0.50"). Every band is
+**lower-inclusive**, matching the wind row's explicit `<25 … ≥55`. Rain and snow "No Travel" is
+strictly greater than the top value, as written (`>1.00`, `>3.0`). Values are **never rounded
+before classification**.
+
+### Load rules
+
+- Wind ≥ 55 mph → No Travel for any load.
+- Wind 45–54 mph **and** load > 30,000 lb → No Travel.
+- Wind 35–44 mph **and** load > 40,000 lb → Severe.
+
+**Overall checkpoint risk** = the highest of (load-adjusted wind, rain, snow). The API returns
+both the weather-only risk and the load-adjusted risk, plus the rule that fired and the
+condition(s) that set the level.
+
+Severity order: **Low < Moderate < High < Severe < No Travel** (scored 0–4).
+
+### Recommendation (`backend/routing/services/recommendation.py`)
+
+A strict lexicographic comparison, with no weighted score:
+
+1. Fewest **Severe** miles → 2. fewest **High** miles → 3. lowest **average risk** → 4. shortest **travel time**.
+
+- A route with any **No Travel** checkpoint is flagged **unsafe** and never recommended.
+- A route with any checkpoint **lacking a forecast** has unknown risk and is not recommended.
+- If no route qualifies, the response says so (`no_safe_route` or `insufficient_data`) instead of
+  picking one anyway.
+- The response lists, for every other route, the criterion that decided against it (for example,
+  "Fewer High-risk miles than Route C: 0.0 mi vs 25.0 mi").
+
+---
+
+## Decisions where the assessment is silent
+
+| Topic | Decision |
+|---|---|
+| **Risk miles** | Each checkpoint covers the road from the midpoint with the previous checkpoint to the midpoint with the next. These spans add up exactly to the route length. |
+| **Average risk** | Mileage-weighted mean of checkpoint severity scores (Low = 0 … No Travel = 4). |
+| **Comparison precision** | Miles compared at 0.1 mi, average risk at 0.001, time at 1 s, so tiny floating-point differences in the geometry can't decide the ranking. Exact ties keep the routing engine's order. |
+| **Wind metric** | Sustained 10 m wind speed is classified. Gusts are shown for context only. |
+| **Rain intensity** | Open-Meteo `rain + showers` (large-scale + convective), the accumulation over the preceding hour = in/hr. |
+| **Value at ETA** | Wind is interpolated linearly between hours. Rain and snow use the hourly accumulation whose interval contains the ETA. |
+| **ETAs** | Valhalla's per-maneuver travel times, spread along each maneuver's geometry. ETAs **do not include rest breaks or HOS limits**. |
+| **Departure timezone** | The entered date/time is read as **local time at the origin** (timezone from Open-Meteo). All ETAs are shown in that timezone. |
+| **Departure window** | From now (30 min grace) up to 14 days ahead. Checkpoints reached after the forecast horizon (23:00 UTC on day 16) are marked unavailable, **never filled with other data**. |
+| **Fewer than 3 routes** | If Valhalla returns fewer alternates, the app asks it for preference variants (shortest distance, avoid tolls, fewer highways). Each is a real engine result with a label saying how it was made. Near-duplicates (≥ 90% shared geometry) are dropped. If 3 distinct routes still aren't found, the UI says so. |
+| **Heatmap time axis** | The slider runs from T+0 (the departure hour) to T+48 h. The map also shows where the truck is expected to be at the selected hour. |
+| **Heatmap meaning** | Raw weather intensity colored with the same threshold bands (sent by the API, defined only in the risk engine). Load rules apply to checkpoint risk, not the heatmap. |
+| **Checkpoint markers** | Drawn for the selected route only, to keep the map readable. Every route's line is colored by its checkpoint risk. |
+
+---
+
+## API reference
+
+Every response uses an envelope: success → `{"data": …}`, error → `{"error": {"code", "message", "details"}}`.
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/health/` | Liveness check. |
+| `POST /api/trips/analyze/` | Full analysis (routes, checkpoints, risk, recommendation). Saved; returns `201`. |
+| `GET /api/trips/<uuid>/` | Fetch a saved analysis. |
+| `GET /api/trips/<uuid>/heatmap/` | Corridor forecast: points × 49 hourly frames for wind/rain/snow. |
+| `GET /api/geocode/?q=<text>` | Location autocomplete (min. 3 chars). |
+| `GET /api/geocode/reverse/?lat=&lon=` | Place name for a checkpoint (loaded when a checkpoint is opened). |
+
+The assessment brief suggests separate `routes/generate` and `weather/checkpoints` endpoints.
+They are combined into `trips/analyze`, because checkpoint ETAs depend on the routes and the
+recommendation depends on every checkpoint. Splitting them would mean extra round trips and
+duplicated validation. The heatmap stays separate so it can load lazily.
+
+**`POST /api/trips/analyze/` body**
+
+```json
+{
+  "origin":      {"label": "Chicago, Illinois", "lat": 41.8781, "lon": -87.6298},
+  "destination": {"label": "Denver, Colorado",  "lat": 39.7392, "lon": -104.9903},
+  "departure_local": "2027-01-05T08:00",
+  "load_lb": 42000,
+  "interval_mi": 25
+}
+```
+
+**Response (abridged)**
+
+```jsonc
+{"data": {
+  "id": "…uuid…", "timezone": "America/Chicago", "departure_utc": "2027-01-05T14:00:00+00:00",
+  "routes": [{
+    "id": "A", "label": "Fastest truck route", "source": "primary",
+    "distance_mi": 1016.62, "duration_s": 56700, "arrival_utc": "…", "major_roads": ["I 80", "I 76 West"],
+    "risk": {"status": "ok", "miles": {"Low": 990.1, "Moderate": 26.5, "High": 0, "Severe": 0, "No Travel": 0},
+             "unavailable_miles": 0, "average_risk": 0.026, "max_level": "Moderate",
+             "no_travel_checkpoints": [], "unavailable_checkpoints": []},
+    "checkpoints": [{
+      "index": 3, "lat": 41.9055, "lon": -88.9904, "distance_mi": 75.0, "eta_utc": "…", "elapsed_s": 4428,
+      "coverage_mi": [62.5, 87.5], "status": "ok",
+      "weather": {"wind_mph": 26.28, "gust_mph": 30.9, "rain_in_hr": 0.0, "snow_in_hr": 0.0, "valid_hour_utc": "…"},
+      "risk": {"wind": "Moderate", "rain": "Low", "snow": "Low", "weather": "Moderate",
+               "load_adjusted_wind": "Moderate", "overall": "Moderate", "load_rule": null, "drivers": ["wind"]}
+    }],
+    "segments": [{"checkpoint": 3, "level": "Moderate", "coords": [[41.9, -88.9], …]}],
+    "rank": 1
+  }],
+  "recommendation": {"status": "recommended", "route_id": "A", "reasons": ["…"], "ranking": ["A","C","B"], "excluded": []},
+  "notices": [], "thresholds": {…}
+}}
+```
+
+Error codes: `validation_error` (400), `invalid_trip` (400, e.g. departure in the past),
+`not_found` (404), `no_route` (422), `upstream_unavailable` (502), `throttled` (429).
+
+---
+
+## Environment variables
+
+See [`.env.example`](.env.example). The main ones:
+
+| Variable | Default | Notes |
+|---|---|---|
+| `DJANGO_DEBUG` | `false` | `true` for local development. |
+| `DJANGO_SECRET_KEY` | — | **Required** when debug is off. |
+| `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Comma-separated. |
+| `DATABASE_URL` | SQLite file | PostgreSQL in production, e.g. `postgres://…`. |
+| `CORS_ALLOWED_ORIGINS` | Vite dev origins | Only needed when the frontend is served from another origin. |
+| `VALHALLA_URL` / `PHOTON_URL` / `OPEN_METEO_URL` | public endpoints | Point to self-hosted or paid instances. |
+| `OPEN_METEO_API_KEY` | empty | Only for Open-Meteo's commercial endpoint. |
+| `HTTP_TIMEOUT_SECONDS` | `20` | Per provider request (routing allows 45 s). |
+| `API_RATE_LIMIT` | `60/min` | DRF anonymous throttle per IP. |
+| `VITE_API_BASE_URL` | empty | Build-time. Empty = same origin. |
+| `VITE_TILE_URL` | OSM tiles | Build-time basemap URL. |
+
+Secrets stay on the server. The frontend only talks to this backend.
+
+---
+
+## Testing
+
+```bash
+cd backend && DJANGO_DEBUG=true python -m pytest     # 114 tests
+cd backend && ruff check . && ruff format --check .
+cd frontend && npm test                               # 52 tests (Vitest + Testing Library)
+cd frontend && npm run lint && npm run build          # oxlint, tsc strict, Vite build
+```
+
+**Backend coverage:** every threshold boundary (wind 24.99/25/35/45/55, rain 0.09/0.10/0.25/0.50/1.00/>1.00,
+snow 0.49/0.50/1.00/2.00/3.00/>3.00), load rules at 30,000/30,001/40,000/40,001 lb, checkpoint
+placement and mile coverage, ETAs at mixed speeds, ETA-based forecast lookup, the forecast horizon,
+timezone conversion, every recommendation priority level and tiebreak, No Travel and incomplete-data
+handling, API validation, upstream timeouts/errors, Valhalla error mapping, and route de-duplication.
+
+**Frontend coverage:** form validation and submission through autocomplete, interval selection,
+server field errors, loading state; route card badges and risk numbers; checkpoint details
+(weather-only vs load-adjusted risk, unavailable forecasts); slider range, clamping and layer
+legends; app-level loading, error, no-safe-route and shared-trip states.
+
+External APIs are mocked in the automated tests. The full pipeline was also run by hand against
+the live providers.
+
+---
+
+## Deployment
+
+One container serves both the API and the built SPA (WhiteNoise), backed by PostgreSQL.
+
+- **Docker:** `docker build -t routesafe . && docker run -p 8000:8000 -e DJANGO_SECRET_KEY=… -e DJANGO_ALLOWED_HOSTS=… -e DATABASE_URL=… routesafe`
+  (migrations run on start).
+- **Render:** [`render.yaml`](render.yaml) defines the web service and a Postgres database.
+  Connect the repo as a Blueprint and set `DJANGO_CSRF_TRUSTED_ORIGINS` to the public URL.
+- In production, `DJANGO_SECURE_SSL_REDIRECT` defaults to on. Turn on HSTS with `DJANGO_HSTS_SECONDS`
+  once HTTPS is confirmed.
+- The cache is per process (`LocMemCache`). With several instances, a shared cache (e.g. Redis)
+  would raise hit rates. Results are still correct either way.
+
+---
+
+## Known limitations
+
+- **Trip length (public Valhalla):** the FOSSGIS server rejects trips longer than about 1,500 km (~930 mi)
+  straight-line. The app shows a clear message. A self-hosted Valhalla (`VALHALLA_URL`) removes the limit.
+- **Route alternatives:** Valhalla often returns only one alternate for long trips. The extra routes
+  are real engine results under different preferences, and the UI says when fewer than 3 distinct routes exist.
+- **Public endpoint fair use:** Valhalla, Photon and Open-Meteo's free tier have rate limits
+  (Open-Meteo: 600 calls/min, 10,000/day, where each location counts as a call). One analysis
+  uses ~3 routing calls and one weather call per 50 checkpoints. Caching reduces repeat calls.
+- **Forecast horizon:** about 15 days. Later checkpoints are marked unavailable, and those routes
+  aren't recommended.
+- **Point forecasts, not radar:** the heatmap samples about 180 points across the corridor (≈ every
+  12–40 mi). It shows model forecasts, not observed precipitation.
+- **ETAs** use the engine's truck speed model. They don't include rest breaks, HOS limits, traffic or
+  weather slowdowns. Valhalla's truck costing isn't given the load weight (no gross-weight input).
+- **Not verified here:** the Docker image and PostgreSQL were not run in this development
+  environment (the code paths are standard: `dj-database-url`, `psycopg`). Tests use SQLite.
