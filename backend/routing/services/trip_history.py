@@ -92,6 +92,8 @@ def _summary(row: dict) -> dict:
         "created_at": row["created_at"].isoformat(),
         "origin": request["origin"]["label"],
         "destination": request["destination"]["label"],
+        "origin_position": [request["origin"]["lat"], request["origin"]["lon"]],
+        "destination_position": [request["destination"]["lat"], request["destination"]["lon"]],
         "departure_utc": row["departure"],
         "timezone": row["zone"],
         "load_lb": request["load_lb"],

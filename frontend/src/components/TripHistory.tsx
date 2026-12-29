@@ -5,7 +5,8 @@ import { LOCAL_TIME_ZONE, formatDateTime, formatWeight } from '../lib/format'
 import { useDebouncedValue } from '../lib/useDebouncedValue'
 import { NO_FILTERS, useHistoryControls } from '../store/historyControls'
 import { useKnownTrips } from '../store/knownTrips'
-import { RiskBadge } from './ui/RiskBadge'
+import { TripHistoryMap } from './TripHistoryMap'
+import { OverallRisk } from './ui/OverallRisk'
 
 const PAGE_SIZE = 10
 const setControls = useHistoryControls.setState
@@ -33,7 +34,7 @@ interface Props {
 
 export function TripHistory({ onOpen, onPlan }: Props) {
   const tripIds = useKnownTrips((s) => s.ids)
-  const { filters, sort, page } = useHistoryControls()
+  const { filters, sort, page, layout } = useHistoryControls()
   const search = useDebouncedValue(filters.search.trim(), 300)
 
   const change = (next: Partial<typeof NO_FILTERS>) =>
@@ -92,7 +93,11 @@ export function TripHistory({ onOpen, onPlan }: Props) {
   } else {
     content = (
       <>
-        <TripTable trips={data.results} busy={history.isPlaceholderData} onOpen={onOpen} />
+        {layout === 'map' ? (
+          <TripHistoryMap trips={data.results} busy={history.isPlaceholderData} onOpen={onOpen} />
+        ) : (
+          <TripTable trips={data.results} busy={history.isPlaceholderData} onOpen={onOpen} />
+        )}
         <nav aria-label="Pages" className="mt-3 flex items-center justify-between gap-3 text-xs text-slate-600">
           <p role="status">
             {(data.page - 1) * PAGE_SIZE + 1}–{(data.page - 1) * PAGE_SIZE + data.results.length} of {data.count} trips
@@ -116,7 +121,26 @@ export function TripHistory({ onOpen, onPlan }: Props) {
   return (
     <main className="flex-1 bg-slate-50 lg:min-h-0 lg:overflow-y-auto">
       <div className="mx-auto max-w-7xl p-4 pb-24 sm:p-6 sm:pb-24">
-        <h1 className="text-lg font-semibold text-slate-900">Trip History</h1>
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="text-lg font-semibold text-slate-900">Trip History</h1>
+          {!noTrips && (
+            <div role="group" aria-label="Layout" className="flex rounded-lg bg-slate-200/70 p-0.5">
+              {(['list', 'map'] as const).map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  aria-pressed={layout === l}
+                  onClick={() => setControls({ layout: l })}
+                  className={`rounded-md px-3 py-1 text-xs font-semibold capitalize transition ${
+                    layout === l ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <p className="mt-0.5 text-sm text-slate-600">
           Trips analyzed or opened in this browser. Each one opens as it was originally saved.
         </p>
@@ -291,16 +315,4 @@ function Place({ label }: { label: string }) {
       {label}
     </span>
   )
-}
-
-/** Worst level on the recommended route, or why there is none. */
-function OverallRisk({ trip }: { trip: TripSummary }) {
-  if (trip.status === 'no_safe_route') {
-    return (
-      <span className="whitespace-nowrap rounded-md bg-purple-100 px-1.5 py-0.5 text-[11px] font-semibold text-purple-900 ring-1 ring-purple-700/40 ring-inset">
-        No safe route
-      </span>
-    )
-  }
-  return <RiskBadge level={trip.risk_level} unavailableLabel="Unknown" />
 }

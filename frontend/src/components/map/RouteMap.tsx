@@ -1,6 +1,6 @@
 import L from 'leaflet'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CircleMarker, MapContainer, Pane, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet'
+import { CircleMarker, MapContainer, Pane, Polyline, Tooltip, useMap, useMapEvents } from 'react-leaflet'
 import type { Heatmap, RouteOption, TripAnalysis, WeatherLayer } from '../../api/types'
 import { formatDuration, formatMiles, formatTime } from '../../lib/format'
 import { buildFrame } from '../../lib/heatmap'
@@ -8,14 +8,8 @@ import { LABEL_OFFSET, placeLabels, type LabelDirection } from '../../lib/labels
 import { riskStyle } from '../../lib/risk'
 import { hoursIntoTrip, pointAlong, truckPositionAt } from '../../lib/route'
 import { useTripStore } from '../../store/tripStore'
+import { Basemap, US_CENTER } from './Basemap'
 import { CorridorHeatLayer } from './CorridorHeatLayer'
-
-const US_CENTER: [number, number] = [39.5, -98.35]
-// `||`, not `??`: the Dockerfile's build args default these to an empty string.
-const TILE_URL = import.meta.env.VITE_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
-const TILE_ATTRIBUTION =
-  import.meta.env.VITE_TILE_ATTRIBUTION ||
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 
 function FitToAnalysis({ analysis }: { analysis: TripAnalysis | undefined }) {
   const map = useMap()
@@ -234,7 +228,7 @@ export function RouteMap({ analysis, heatmap }: Props) {
 
   return (
     <MapContainer center={US_CENTER} zoom={4} preferCanvas className="h-full w-full" zoomControl={false}>
-      <TileLayer attribution={TILE_ATTRIBUTION} url={TILE_URL} maxZoom={19} className="basemap-muted" />
+      <Basemap />
       <Pane name="checkpoints" style={{ zIndex: 620 }} />
       <TrackSize />
       <FitToAnalysis analysis={analysis} />

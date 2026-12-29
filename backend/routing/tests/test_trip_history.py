@@ -72,6 +72,8 @@ def test_lists_a_summary_of_each_trip(client, make_trip):
                 "created_at": trip.created_at.isoformat(),
                 "origin": "Dallas, Texas",
                 "destination": "Atlanta, Georgia",
+                "origin_position": [35.0, -100.0],
+                "destination_position": [36.45, -100.0],
                 "departure_utc": trip.result["departure_utc"],
                 "timezone": "America/Chicago",
                 "load_lb": 42_000,

@@ -157,6 +157,8 @@ export interface TripSummary {
   created_at: string
   origin: string
   destination: string
+  origin_position: [number, number] // lat, lon
+  destination_position: [number, number]
   departure_utc: string
   timezone: string
   load_lb: number

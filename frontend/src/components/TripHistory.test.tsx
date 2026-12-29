@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import type { TripHistoryRequest, TripSummary } from '../api/types'
@@ -9,6 +10,7 @@ import { rememberTrip, useKnownTrips } from '../store/knownTrips'
 import { useTripStore } from '../store/tripStore'
 import { analysis, heatmap, route } from '../test/fixtures'
 import { jsonResponse, renderWithQuery } from '../test/render'
+import type { HistoryMap } from './map/HistoryMap'
 
 const mapMounts = vi.hoisted(() => vi.fn())
 vi.mock('./map/RouteMap', async () => {
@@ -21,6 +23,18 @@ vi.mock('./map/RouteMap', async () => {
   }
 })
 
+vi.mock('./map/HistoryMap', () => ({
+  HistoryMap: ({ pairs, analysis: drawn, onSelect }: ComponentProps<typeof HistoryMap>) => (
+    <div data-testid="history-map" data-drawn={drawn?.id}>
+      {pairs.map((p) => (
+        <button key={p.key} type="button" onClick={() => onSelect(p.trips[0]!.id)}>
+          pin {p.trips[0]!.origin}
+        </button>
+      ))}
+    </div>
+  ),
+}))
+
 const saved = analysis({ routes: [route(), route({ id: 'B', name: 'Route B' }), route({ id: 'C', name: 'Route C' })] })
 
 const summary = (overrides: Partial<TripSummary> = {}): TripSummary => ({
@@ -28,6 +42,8 @@ const summary = (overrides: Partial<TripSummary> = {}): TripSummary => ({
   created_at: saved.created_at,
   origin: 'Chicago, Illinois',
   destination: 'Denver, Colorado',
+  origin_position: [41.88, -87.63],
+  destination_position: [39.74, -104.99],
   departure_utc: saved.departure_utc,
   timezone: saved.timezone,
   load_lb: 35000,
@@ -193,6 +209,69 @@ describe('Trip History', () => {
     expect(table.querySelector('thead')).toHaveClass('hidden', 'lg:table-header-group')
     expect(table.querySelector('tbody tr')).toHaveClass('grid', 'lg:table-row')
     expect(within(table).getByText('Overall risk', { selector: 'span' })).toHaveClass('lg:hidden')
+  })
+})
+
+describe('Trip History map', () => {
+  const other = summary({ id: '7b0c0d1e-1111-4a5b-9c9d-000000000002', origin: 'Reno, Nevada', origin_position: [39.5, -119.8], status: 'no_safe_route', recommended_route: null, risk_level: null })
+  const card = () => screen.getByRole('region', { name: 'Selected trip' })
+  const openMap = async () => {
+    await userEvent.click(await screen.findByRole('button', { name: 'map' }))
+    await screen.findByTestId('history-map')
+  }
+
+  it('shows the same page of trips and loads routes only for the selected one', async () => {
+    const { requests, urls } = mockApi(() => jsonResponse(page([summary(), other], { count: 12, pages: 2 })))
+    openHistory()
+    await openMap()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(screen.getByText('Page 1 of 2')).toBeInTheDocument()
+    expect(requests).toHaveLength(1)
+    expect(urls.some((u) => u.endsWith(`/trips/${saved.id}/`))).toBe(false)
+
+    await userEvent.click(screen.getByRole('button', { name: 'pin Chicago, Illinois' }))
+    expect(card()).toHaveTextContent('Chicago, Illinois → Denver, Colorado')
+    expect(card()).toHaveTextContent('35,000 lb')
+    expect(await within(card()).findByText(/Showing the saved Route A/)).toBeInTheDocument()
+    expect(screen.getByTestId('history-map')).toHaveAttribute('data-drawn', saved.id)
+    expect(urls.filter((u) => /\/trips\/[0-9a-f-]{36}\/$/.test(u))).toHaveLength(1)
+    expect(urls.some((u) => u.includes('/heatmap/'))).toBe(false)
+  })
+
+  it('can be used without the map, and opens the saved analysis', async () => {
+    mockApi(() => jsonResponse(page([summary(), other])))
+    openHistory()
+    await openMap()
+    await userEvent.click(screen.getByRole('button', { name: 'Next trip' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Next trip' }))
+    expect(card()).toHaveTextContent('Reno, Nevada')
+    expect(within(card()).getByText('No safe route')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Next trip' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Previous trip' }))
+    await userEvent.click(within(card()).getByRole('button', { name: 'View Analysis' }))
+    expect(await screen.findByRole('region', { name: 'Saved analysis' })).toBeInTheDocument()
+    // Coming back finds the map and the selection again.
+    await userEvent.click(screen.getByRole('button', { name: 'Open Trip History' }))
+    await screen.findByTestId('history-map')
+    expect(card()).toHaveTextContent('Chicago, Illinois')
+  })
+
+  it('reports a route that cannot be loaded and retries it', async () => {
+    mockApi()
+    const answer = vi.mocked(fetch).getMockImplementation()!
+    let fail = true
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      fail && String(input).endsWith(`/trips/${saved.id}/`)
+        ? jsonResponse({ error: { code: 'internal_error', message: 'x', details: {} } }, 500)
+        : answer(input, init),
+    )
+    openHistory()
+    await openMap()
+    await userEvent.click(screen.getByRole('button', { name: 'Next trip' }))
+    expect(await within(card()).findByRole('alert')).toHaveTextContent('Could not load the saved route')
+    fail = false
+    await userEvent.click(within(card()).getByRole('button', { name: 'Try again' }))
+    expect(await within(card()).findByText(/Showing the saved Route A/)).toBeInTheDocument()
   })
 })
 

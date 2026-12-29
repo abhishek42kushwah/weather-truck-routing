@@ -192,6 +192,10 @@ A strict lexicographic comparison, with no weighted score:
 analysis date, overall risk and recommended route, newest/oldest sorting, and pages of 10. **Overall risk** is
 the worst level on the recommended route. A trip without one shows "No safe route" or "Unknown".
 
+**List or map.** The switch at the top shows the same page of trips on a map. A dashed line joins each trip's start
+and end, colored by overall risk (the most serious one where trips overlap). It is not the road route. Selecting a trip
+loads and draws its saved recommended route, or every route if none was recommended.
+
 **Whose trips are listed.** There are no user accounts: a trip's unguessable id is what grants access to it. A
 list of every trip would hand out those ids, so there isn't one. The browser remembers the ids of the
 trips it analyzed or opened (`localStorage`, up to 500), and the server searches only among those. To add an
@@ -419,7 +423,7 @@ Secrets stay on the server. The frontend only talks to this backend.
 ```bash
 cd backend && DJANGO_DEBUG=true python -m pytest     # 216 tests
 cd backend && ruff check . && ruff format --check .
-cd frontend && npm test                               # 88 tests (Vitest + Testing Library)
+cd frontend && npm test                               # 96 tests (Vitest + Testing Library)
 cd frontend && npm run lint && npm run build          # oxlint, tsc strict, Vite build
 ```
 
@@ -436,7 +440,7 @@ legends; app-level loading, error, no-safe-route and shared-trip states.
 
 **Trip History coverage:** listing, paging, search, date/risk/route filters, sorting, invalid filters, trips outside
 the caller's list, and that reopening a trip returns the stored data unchanged with every provider and
-risk function disabled; in the UI, filters, paging, loading/empty/error states and opening a saved trip.
+risk function disabled; in the UI, filters, paging, loading/empty/error states opening a saved trip, and the map view (Leaflet itself is mocked).
 
 **Assistant coverage:** valid and invalid requests, no provider, timeouts and provider errors, rate and daily
 limits, trip context, unknown trips, missing forecasts, forged or foreign conversation tokens and prompt
