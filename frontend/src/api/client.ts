@@ -1,4 +1,13 @@
-import type { ApiErrorBody, Heatmap, Place, TripAnalysis, TripAnalysisRequest } from './types'
+import type {
+  ApiErrorBody,
+  AssistantChatReply,
+  AssistantChatRequest,
+  AssistantStatus,
+  Heatmap,
+  Place,
+  TripAnalysis,
+  TripAnalysisRequest,
+} from './types'
 
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
@@ -59,4 +68,7 @@ export const api = {
     request<Place[]>(`/api/geocode/?q=${encodeURIComponent(q)}`, { signal }),
   reverseGeocode: (lat: number, lon: number, signal?: AbortSignal) =>
     request<{ label: string | null }>(`/api/geocode/reverse/?lat=${lat}&lon=${lon}`, { signal }),
+  assistantStatus: (signal?: AbortSignal) => request<AssistantStatus>('/api/assistant/', { signal }),
+  askAssistant: (payload: AssistantChatRequest, signal?: AbortSignal) =>
+    request<AssistantChatReply>('/api/assistant/chat/', { method: 'POST', body: JSON.stringify(payload), signal }),
 }

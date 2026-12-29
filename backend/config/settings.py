@@ -123,6 +123,30 @@ OPEN_METEO_API_KEY = os.environ.get("OPEN_METEO_API_KEY", "")  # only for the co
 HTTP_TIMEOUT_SECONDS = float(os.environ.get("HTTP_TIMEOUT_SECONDS", "20"))
 HTTP_USER_AGENT = os.environ.get("HTTP_USER_AGENT", "weather-aware-truck-routing/1.0 (+https://github.com/)")
 
+# --- RouteSafe Assistant ----------------------------------------------------
+# Unavailable until the provider has credentials. GEMINI_ENABLED=true selects Gemini; otherwise
+# Anthropic is used if its SDK finds credentials (ANTHROPIC_API_KEY). AI_PROVIDER overrides the choice.
+GEMINI_ENABLED = env_bool("GEMINI_ENABLED", False)
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL") or "gemini-3.8-flash"
+GEMINI_MAX_OUTPUT_TOKENS = int(os.environ.get("GEMINI_MAX_OUTPUT_TOKENS") or 800)  # for the reply only
+GEMINI_THINKING_LEVEL = os.environ.get("GEMINI_THINKING_LEVEL", "low")  # empty uses the model's default
+GEMINI_TIMEOUT_SECONDS = float(os.environ.get("GEMINI_TIMEOUT_SECONDS") or 20)
+
+# Empty switches the assistant off.
+AI_PROVIDER = os.environ.get("AI_PROVIDER", "gemini" if GEMINI_ENABLED else "anthropic").strip().lower()
+CHAT_MAX_MESSAGE_LENGTH = int(os.environ.get("CHAT_MAX_MESSAGE_LENGTH") or 2000)
+# The next five apply to Anthropic only.
+AI_MODEL = os.environ.get("AI_MODEL") or "claude-opus-5-6"
+AI_EFFORT = os.environ.get("AI_EFFORT", "medium")  # empty for models without an effort setting
+AI_REFUSAL_FALLBACK = env_bool("AI_REFUSAL_FALLBACK", True)  # provider retries a refusal on another model
+AI_MAX_TOKENS = int(os.environ.get("AI_MAX_TOKENS") or 8000)
+AI_TIMEOUT_SECONDS = float(os.environ.get("AI_TIMEOUT_SECONDS") or 45)
+# These limits apply to every provider.
+AI_RATE_LIMIT = os.environ.get("AI_RATE_LIMIT") or "10/min"  # per IP
+AI_DAILY_LIMIT = int(os.environ.get("AI_DAILY_LIMIT") or 500)  # all users together
+AI_MAX_CONCURRENT = int(os.environ.get("AI_MAX_CONCURRENT") or 2)  # per worker process
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

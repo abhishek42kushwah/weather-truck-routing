@@ -11,6 +11,7 @@ For a trip (origin, destination, departure time, load weight) the app:
 4. Classifies each checkpoint with the assessment's **risk table and load rules**.
 5. **Recommends a route** using a strict priority order: fewest Severe miles → fewest High miles → lowest average risk → shortest time.
 6. Shows the routes, checkpoints, risk levels, ETAs and route summaries on a map, plus a **corridor weather heatmap with a 0–48 h forecast slider**.
+7. Answers questions about the trip through **RouteSafe Assistant**, an optional AI chat that explains the results.
 
 ---
 
@@ -21,6 +22,7 @@ For a trip (origin, destination, departure time, load weight) the app:
 - [External APIs](#external-apis)
 - [Business rules](#business-rules-as-implemented)
 - [Decisions where the assessment is silent](#decisions-where-the-assessment-is-silent)
+- [RouteSafe Assistant](#routesafe-assistant)
 - [API reference](#api-reference)
 - [Environment variables](#environment-variables)
 - [Testing](#testing)
@@ -31,7 +33,8 @@ For a trip (origin, destination, departure time, load weight) the app:
 
 ## Quick start
 
-Requirements: Python 3.12+, Node 20+. No API keys are needed: every provider has a free public endpoint.
+Requirements: Python 3.12+, Node 20+. No API keys are needed to plan trips: every
+map and weather provider has a free public endpoint. Only the optional [assistant](#routesafe-assistant) needs credentials.
 
 ```bash
 # Backend (http://127.0.0.1:8000)
@@ -62,6 +65,7 @@ frontend/ (React 19 · TypeScript · Vite · Tailwind 4 · react-leaflet · TanS
   src/lib/          pure logic: validation, formatting, heatmap banding, truck position
   src/store/        Zustand UI state (selected route/checkpoint, forecast hour, layer)
   src/components/   form, route cards, checkpoint list/details, forecast panel
+  src/components/assistant/  chat button, chat window, conversation hook
   src/components/map/  RouteMap + CorridorHeatLayer (custom canvas layer)
 
 backend/ (Django 5.2 · Django REST Framework)
@@ -75,6 +79,7 @@ backend/ (Django 5.2 · Django REST Framework)
   routing/services/trip_analysis.py   orchestration + response building
   routing/services/heatmap.py      corridor sampling, 49 hourly frames
   routing/services/http.py         shared session: timeouts, retries, error mapping
+  routing/assistant/               chat: provider adapter, trip context, prompt, service
   routing/views.py                 thin DRF views; serializers.py validates input
 ```
 
@@ -108,6 +113,7 @@ responses are cached in Django's cache (routes 30 min, weather 30 min, geocoding
 | Routing | **Valhalla** (FOSSGIS public server) | Real **truck** costing; native `alternates`; per-maneuver times that make checkpoint ETAs reflect road speeds. No key. |
 | Weather | **Open-Meteo** forecast API | Hourly `wind_speed_10m`, `rain`, `showers`, `snowfall` in mph/inches; up to 16 days; many locations per request; resolves timezones. No key. |
 | Geocoding | **Photon** (komoot) | Built for search-as-you-type. Nominatim's usage policy forbids autocomplete. No key. |
+| Assistant (optional) | **Google Gemini** or **Anthropic** (Claude) | Explains results in plain language. Needs credentials. |
 | Basemap | OpenStreetMap tiles | Configurable through `VITE_TILE_URL` (CARTO's free tiles now require a key). |
 
 Every provider URL can be changed through environment variables, so self-hosted instances
@@ -177,6 +183,98 @@ A strict lexicographic comparison, with no weighted score:
 
 ---
 
+## RouteSafe Assistant
+
+A chat window (button at the bottom right) that explains the open trip: why a route was recommended,
+what the weather risks are, which checkpoints are worst, how the load matters and how the routes
+compare. Without an open trip it answers questions about using the app.
+
+**The assistant explains and never decides.** Risk levels, ranking and the recommendation come from the
+Django engines. The model has no tools, so a chat message can't change a route, delete a trip or do
+anything else in the app.
+
+```
+React chat ── {message, trip_id, route_id, conversation} ─▶ POST /api/assistant/chat/
+   validate + per-IP limit ─▶ load the saved trip by id ─▶ context.py: facts copied from the saved result
+   ─▶ prompt.py: fixed rules ─▶ providers.py: AI call ─▶ {reply, conversation, …}
+```
+
+- **Trip facts come only from the database.** The browser sends an id, never route or weather data. Up to
+  40 checkpoints per route are included, hazardous and unknown ones first. Missing forecasts are sent as
+  "unavailable", not zero.
+- **Access** follows the rest of the app: there are no accounts, so whoever has a trip's unguessable UUID
+  (its share link) can view it and ask about it. A chat sees only that one trip.
+- **Follow-ups** use a signed `conversation` token holding the last 6 exchanges. It is tied to its trip,
+  lasts 12 hours and can't be edited to fake earlier replies. If it has expired, the answer ignores it and the chat says so. Nothing is stored in the database, and a page
+  reload starts a new chat.
+- **Prompt injection:** the rules are in the system prompt, and trip data is passed as escaped JSON marked as
+  data. The prompt contains no secrets. Replies are shown as formatted text, with links, images and HTML removed.
+
+### Setup
+
+Choose Google Gemini or Anthropic, and restart the backend after setting the variables.
+
+**Gemini** (key from [Google AI Studio](https://aistudio.google.com/)):
+
+```bash
+# .env in the repository root
+GEMINI_ENABLED=true
+GEMINI_API_KEY=...
+```
+
+It uses the `google-genai` SDK's Interactions API with `store=False`. `GEMINI_MODEL` selects the model
+(default `gemini-3.8-flash`); if Google reports it as overloaded, try `gemini-3.6-flash`. `GEMINI_MAX_OUTPUT_TOKENS`
+is the budget for the reply. Gemini's cap also counts hidden thinking, so the app allows 2,000 tokens on top of it.
+
+**Anthropic** (used when `GEMINI_ENABLED` is not true):
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+On a server, set the key as a secret. Never put it in a `VITE_*` variable: those are built into
+the public JavaScript. Without credentials the chat says it is unavailable, and everything else works.
+
+**Other models and providers.** `AI_MODEL` selects the Claude model. The default, `claude-opus-5-6`,
+requires 30-day data retention; under zero data retention use `claude-opus-5-5`. To add another provider,
+write a class with `configured` and `complete()` in `routing/assistant/providers.py`, add it to `PROVIDERS`
+and select it with `AI_PROVIDER`.
+
+**Privacy.** Each question sends the provider the trip's place names, times, load, route and weather results,
+and the recent conversation. With Gemini, `store=False` opts out of stored interactions; Google's terms still
+govern how it handles requests, so check them for your account's tier.
+
+### Usage
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/assistant/chat/ -H "Content-Type: application/json" \
+  -d '{"message": "Why was this route recommended?", "trip_id": "<uuid from trips/analyze>"}'
+```
+
+```json
+{"data": {"reply": "…Markdown…", "conversation": "…token…", "conversation_expired": false,
+          "trip_id": "…uuid…", "trip_context_used": true, "provider": "gemini"}}
+```
+
+For a follow-up, send the returned `conversation` with the next message. Other questions to try: "Compare all
+three routes", "Which checkpoints have the highest risk?", "How does my truck load affect route safety?"
+
+### Limits
+
+| Limit | Default | Setting |
+|---|---|---|
+| Message length | 2,000 characters | `CHAT_MAX_MESSAGE_LENGTH` |
+| Messages per IP | 10 per minute | `AI_RATE_LIMIT` |
+| Messages per UTC day, all users | 500 | `AI_DAILY_LIMIT` |
+| Simultaneous chats | 2 | `AI_MAX_CONCURRENT` |
+| Wait for Gemini | 20 s, no automatic retry | `GEMINI_TIMEOUT_SECONDS` |
+| Wait for Anthropic | 45 s per attempt, one retry | `AI_TIMEOUT_SECONDS` |
+
+The request limits (all but message length and wait) are counted **per worker process**, so the real ceiling is the value times the
+number of workers. The chat cap keeps slow AI calls from using up the threads that analyze trips.
+
+---
+
 ## API reference
 
 Every response uses an envelope: success → `{"data": …}`, error → `{"error": {"code", "message", "details"}}`.
@@ -189,6 +287,8 @@ Every response uses an envelope: success → `{"data": …}`, error → `{"error
 | `GET /api/trips/<uuid>/heatmap/` | Corridor forecast: points × 49 hourly frames for wind/rain/snow. |
 | `GET /api/geocode/?q=<text>` | Location autocomplete (min. 3 chars). |
 | `GET /api/geocode/reverse/?lat=&lon=` | Place name for a checkpoint (loaded when a checkpoint is opened). |
+| `GET /api/assistant/` | `{"available": bool, "max_message_length": int}`: whether an AI provider is configured, and its message limit. |
+| `POST /api/assistant/chat/` | Ask the assistant. `message` is required; `trip_id`, `route_id` (route on screen) and `conversation` are optional. |
 
 The assessment brief suggests separate `routes/generate` and `weather/checkpoints` endpoints.
 They are combined into `trips/analyze`, because checkpoint ETAs depend on the routes and the
@@ -235,12 +335,14 @@ duplicated validation. The heatmap stays separate so it can load lazily.
 
 Error codes: `validation_error` (400), `invalid_trip` (400, e.g. departure in the past),
 `not_found` (404), `no_route` (422), `upstream_unavailable` (502), `throttled` (429).
+Assistant only: `assistant_unavailable` (503, not configured), `assistant_busy` (503), `assistant_timeout` (504),
+`assistant_error` (502), `assistant_refused` (422), `assistant_quota` (429, daily limit).
 
 ---
 
 ## Environment variables
 
-See [`.env.example`](.env.example) for the full list. The app does not load `.env` files: set these in the shell or on the hosting platform. The main ones:
+See [`.env.example`](.env.example) for the full list. For local development, put them in a `.env` file in the repository root: `manage.py` loads it, and variables set in the shell take priority. In production, set them on the hosting platform; gunicorn does not read `.env`. The main ones:
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -254,6 +356,16 @@ See [`.env.example`](.env.example) for the full list. The app does not load `.en
 | `HTTP_TIMEOUT_SECONDS` | `20` | Per provider request (routing allows 45 s). |
 | `API_RATE_LIMIT` | `60/min` | DRF anonymous throttle per IP, counted per worker process. |
 | `NUM_PROXIES` | unset | Number of trusted reverse proxies. **Set it in production**: while unset, a caller can evade the throttle by forging `X-Forwarded-For`. Too low a value makes all users share one limit. |
+| `GEMINI_ENABLED` / `GEMINI_API_KEY` | `false` / empty | Both are needed to run the [assistant](#routesafe-assistant) on Gemini. The key is secret. |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model. |
+| `GEMINI_MAX_OUTPUT_TOKENS` / `GEMINI_THINKING_LEVEL` | `800` / `low` | Reply budget (2,000 thinking tokens are allowed on top), and how much the model thinks. |
+| `GEMINI_TIMEOUT_SECONDS` | `20` | Wait for a Gemini answer. |
+| `CHAT_MAX_MESSAGE_LENGTH` | `2000` | Longest chat message, for any provider. |
+| `AI_PROVIDER` | unset | `gemini` or `anthropic`. Unset, `GEMINI_ENABLED` decides. Set but empty switches the assistant off. |
+| `ANTHROPIC_API_KEY` / `AI_MODEL` | empty / `claude-opus-5-6` | Secret key and model for Anthropic. |
+| `AI_EFFORT` / `AI_MAX_TOKENS` | `medium` / `8000` | Anthropic only. How much the model thinks, and the cap on thinking plus reply. |
+| `AI_REFUSAL_FALLBACK` | `true` | Lets Anthropic retry a declined question on another Claude model. |
+| `AI_TIMEOUT_SECONDS`, `AI_RATE_LIMIT`, `AI_DAILY_LIMIT`, `AI_MAX_CONCURRENT` | see [Limits](#limits) | Assistant time and cost limits. |
 | `VITE_API_BASE_URL` | empty | Build-time. Empty = same origin. |
 | `VITE_TILE_URL` | OSM tiles | Build-time basemap URL. |
 
@@ -264,9 +376,9 @@ Secrets stay on the server. The frontend only talks to this backend.
 ## Testing
 
 ```bash
-cd backend && DJANGO_DEBUG=true python -m pytest     # 125 tests
+cd backend && DJANGO_DEBUG=true python -m pytest     # 188 tests
 cd backend && ruff check . && ruff format --check .
-cd frontend && npm test                               # 59 tests (Vitest + Testing Library)
+cd frontend && npm test                               # 72 tests (Vitest + Testing Library)
 cd frontend && npm run lint && npm run build          # oxlint, tsc strict, Vite build
 ```
 
@@ -281,8 +393,12 @@ server field errors, loading state; route card badges and risk numbers; checkpoi
 (weather-only vs load-adjusted risk, unavailable forecasts); slider range, clamping and layer
 legends; app-level loading, error, no-safe-route and shared-trip states.
 
-External APIs are mocked in the automated tests. The full pipeline was also run by hand against
-the live providers.
+**Assistant coverage:** valid and invalid requests, no provider, timeouts and provider errors, rate and daily
+limits, trip context, unknown trips, missing forecasts, forged or foreign conversation tokens and prompt
+injection; in the UI, open/close, sending, typing, errors, retry, clearing, trip changes and follow-ups.
+
+External APIs, including the AI, are mocked in the automated tests. The routing and weather pipeline was also
+run by hand against the live providers. The assistant was only partly (see [Known limitations](#known-limitations)).
 
 ---
 
@@ -318,5 +434,10 @@ One container serves both the API and the built SPA (WhiteNoise), backed by Post
   12–40 mi). It shows model forecasts, not observed precipitation.
 - **ETAs** use the engine's truck speed model. They don't include rest breaks, HOS limits, traffic or
   weather slowdowns. Valhalla's truck costing isn't given the load weight (no gross-weight input).
+- **Assistant barely tested live:** a few questions were answered correctly by `gemini-3.5-flash-lite` and
+  `gemini-3.6-flash`. The default, `gemini-3.8-flash`, only returned "high demand" errors at the time, and the
+  Anthropic provider has never been run live. Try the suggested questions on your chosen model before relying on it.
+- **Assistant answers can be wrong.** The rules tell the model to use only the trip data, but no prompt
+  guarantees that. The route cards and the recommendation remain the authority.
 - **Not verified here:** the Docker image and PostgreSQL were not run in this development
   environment (the code paths are standard: `dj-database-url`, `psycopg`). Tests use SQLite.

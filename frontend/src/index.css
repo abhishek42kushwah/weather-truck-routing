@@ -82,3 +82,26 @@ body {
 input[type='range'].forecast-slider {
   @apply h-2 w-full cursor-pointer appearance-none rounded-full bg-slate-200 accent-brand-600;
 }
+
+/* Markdown in assistant replies. */
+.assistant-md > * + * {
+  @apply mt-2;
+}
+.assistant-md :is(ul, ol) {
+  @apply space-y-1 pl-5;
+}
+.assistant-md ul {
+  @apply list-disc;
+}
+.assistant-md ol {
+  @apply list-decimal;
+}
+.assistant-md :is(h1, h2, h3, h4) {
+  @apply font-semibold;
+}
+.assistant-md code {
+  @apply rounded bg-slate-100 px-1 text-[0.9em];
+}
+.assistant-md pre {
+  @apply overflow-x-auto;
+}

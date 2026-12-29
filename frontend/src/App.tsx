@@ -3,6 +3,7 @@ import { Toaster } from 'react-hot-toast'
 import { useAnalyzeTrip, useHeatmap, useTrip } from './api/hooks'
 import { ApiError } from './api/client'
 import type { TripAnalysis, TripAnalysisRequest } from './api/types'
+import { RouteSafeAssistant } from './components/assistant/RouteSafeAssistant'
 import { CheckpointDetails } from './components/CheckpointDetails'
 import { CheckpointList } from './components/CheckpointList'
 import { EmptyState } from './components/EmptyState'
@@ -107,7 +108,7 @@ export default function App() {
       />
       <Header analysis={analysis} onNewTrip={newTrip} />
       <div className="flex flex-1 flex-col lg:min-h-0 lg:flex-row">
-        <aside className="order-2 w-full shrink-0 space-y-4 border-slate-200 bg-slate-50 p-4 lg:order-1 lg:w-[420px] lg:overflow-y-auto lg:border-r">
+        <aside className="order-2 w-full shrink-0 space-y-4 border-slate-200 bg-slate-50 p-4 pb-24 lg:order-1 lg:pb-4 lg:w-[420px] lg:overflow-y-auto lg:border-r">
           <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <h1 className="mb-3 text-sm font-semibold text-slate-900">Plan a trip</h1>
             <TripForm
@@ -178,7 +179,7 @@ export default function App() {
             )}
           </div>
           {analysis && (
-            <div className="border-b border-slate-200 bg-slate-50 p-3 lg:absolute lg:bottom-3 lg:right-3 lg:z-[1000] lg:w-[620px] lg:border-0 lg:bg-transparent lg:p-0">
+            <div className="border-b border-slate-200 bg-slate-50 p-3 lg:absolute lg:right-20 lg:bottom-3 lg:z-[1000] lg:w-[620px] lg:max-w-[calc(100%-5.75rem)] lg:border-0 lg:bg-transparent lg:p-0">
               <ForecastPanel
                 heatmap={heatmap.data}
                 isLoading={heatmap.isFetching}
@@ -191,6 +192,7 @@ export default function App() {
           )}
         </main>
       </div>
+      <RouteSafeAssistant analysis={analysis} routeId={selectedRouteId} />
     </div>
   )
 }

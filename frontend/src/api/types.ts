@@ -137,6 +137,27 @@ export interface Heatmap {
   provider: string
 }
 
+export interface AssistantChatRequest {
+  message: string
+  trip_id: string | null
+  route_id: string // the route on screen, so "its wind" can be understood
+  conversation: string // opaque token from the previous reply
+}
+
+export interface AssistantChatReply {
+  reply: string // Markdown
+  conversation: string
+  conversation_expired: boolean // earlier messages were too old to use
+  trip_id: string | null
+  trip_context_used: boolean
+  provider: string
+}
+
+export interface AssistantStatus {
+  available: boolean
+  max_message_length: number
+}
+
 export interface ApiErrorBody {
   error: { code: string; message: string; details: Record<string, unknown> }
 }

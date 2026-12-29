@@ -6,6 +6,7 @@ export const queryKeys = {
   trip: (id: string) => ['trip', id] as const,
   heatmap: (id: string) => ['heatmap', id] as const,
   geocode: (q: string) => ['geocode', q] as const,
+  assistant: ['assistant'] as const,
   reverse: (lat: number, lon: number) => ['reverse', lat, lon] as const,
 }
 
@@ -52,5 +53,13 @@ export function useReverseGeocode(lat: number, lon: number) {
     queryFn: ({ signal }) => api.reverseGeocode(lat, lon, signal),
     staleTime: Infinity,
     retry: false,
+  })
+}
+
+export function useAssistantStatus() {
+  return useQuery({
+    queryKey: queryKeys.assistant,
+    queryFn: ({ signal }) => api.assistantStatus(signal),
+    staleTime: 5 * 60 * 1000,
   })
 }

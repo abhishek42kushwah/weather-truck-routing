@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from django.conf import settings
 from rest_framework import serializers
 
 from routing.services.checkpoints import ALLOWED_INTERVALS_MI, DEFAULT_INTERVAL_MI
@@ -62,3 +63,14 @@ class GeocodeQuerySerializer(serializers.Serializer):
 class ReverseGeocodeQuerySerializer(serializers.Serializer):
     lat = serializers.FloatField(min_value=-90, max_value=90)
     lon = serializers.FloatField(min_value=-180, max_value=180)
+
+
+class AssistantChatSerializer(serializers.Serializer):
+    message = serializers.CharField(max_length=settings.CHAT_MAX_MESSAGE_LENGTH, trim_whitespace=True)
+    trip_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    route_id = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=10, help_text="Route the user is viewing."
+    )
+    conversation = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=60_000, help_text="Token from the previous reply."
+    )

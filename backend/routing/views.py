@@ -7,8 +7,14 @@ from rest_framework.decorators import api_view, throttle_classes
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 
+from routing.assistant import service as assistant
 from routing.models import TripAnalysis
-from routing.serializers import GeocodeQuerySerializer, ReverseGeocodeQuerySerializer, TripAnalyzeSerializer
+from routing.serializers import (
+    AssistantChatSerializer,
+    GeocodeQuerySerializer,
+    ReverseGeocodeQuerySerializer,
+    TripAnalyzeSerializer,
+)
 from routing.services import geocoding
 from routing.services.heatmap import build_heatmap
 from routing.services.trip_analysis import TripRequest, analyze_trip
@@ -19,6 +25,11 @@ logger = logging.getLogger(__name__)
 class GeocodeThrottle(AnonRateThrottle):
     scope = "geocode"
     rate = "120/min"  # autocomplete issues many small requests
+
+
+class AssistantThrottle(AnonRateThrottle):
+    scope = "assistant"
+    rate = settings.AI_RATE_LIMIT  # every request costs money
 
 
 def _analysis_payload(analysis: TripAnalysis) -> dict:
@@ -80,6 +91,37 @@ def reverse_geocode(request):
     params.is_valid(raise_exception=True)
     label = geocoding.reverse(params.validated_data["lat"], params.validated_data["lon"])
     return Response({"data": {"label": label}})
+
+
+@api_view(["GET"])
+def assistant_status(request):
+    return Response(
+        {"data": {"available": assistant.is_available(), "max_message_length": settings.CHAT_MAX_MESSAGE_LENGTH}}
+    )
+
+
+@api_view(["POST"])
+@throttle_classes([AssistantThrottle])
+def assistant_chat(request):
+    serializer = AssistantChatSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
+    # Same access rule as trip_detail: whoever holds the unguessable trip id may read that trip.
+    # Trip facts are always loaded here, never taken from the request.
+    trip = get_object_or_404(TripAnalysis, pk=data["trip_id"]) if data["trip_id"] else None
+    reply = assistant.chat(data["message"], trip, data["conversation"], data["route_id"])
+    return Response(
+        {
+            "data": {
+                "reply": reply.text,
+                "conversation": reply.conversation,
+                "conversation_expired": reply.conversation_expired,
+                "trip_id": str(trip.id) if trip else None,
+                "trip_context_used": trip is not None,
+                "provider": settings.AI_PROVIDER,
+            }
+        }
+    )
 
 
 def spa_index(request):
