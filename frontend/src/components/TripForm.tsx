@@ -13,6 +13,8 @@ import { Spinner } from './ui/Spinner'
 
 interface Props {
   initial?: TripAnalysisRequest
+  /** Whether changing the interval re-runs the trip at once. Off for saved trips, which must not be replaced silently. */
+  rerunOnInterval?: boolean
   isPending: boolean
   serverErrors?: TripFormErrors
   onSubmit: (request: TripAnalysisRequest) => void
@@ -38,7 +40,7 @@ const inputClass = (error?: string) =>
     error ? 'border-red-400 focus:ring-red-200' : 'border-slate-300 focus:border-brand-500 focus:ring-brand-100'
   }`
 
-export function TripForm({ initial, isPending, serverErrors, onSubmit }: Props) {
+export function TripForm({ initial, rerunOnInterval = true, isPending, serverErrors, onSubmit }: Props) {
   const [values, setValues] = useState<TripFormValues>(() => initialValues(initial))
   const [submitted, setSubmitted] = useState(false)
   const clientErrors = submitted ? validateTripForm(values) : {}
@@ -56,7 +58,7 @@ export function TripForm({ initial, isPending, serverErrors, onSubmit }: Props) 
     const next = { ...values, interval }
     setValues(next)
     // Re-run an existing analysis immediately at the new sampling interval.
-    if (initial && !isPending) submit(next)
+    if (initial && rerunOnInterval && !isPending) submit(next)
   }
 
   return (

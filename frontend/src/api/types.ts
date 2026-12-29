@@ -137,6 +137,41 @@ export interface Heatmap {
   provider: string
 }
 
+export type HistoryRisk = Exclude<RiskLevel, 'No Travel'> | 'no_safe_route' | 'insufficient_data'
+
+export interface TripHistoryRequest {
+  trip_ids: string[] // the trips this browser knows; the server returns nothing else
+  search: string
+  analyzed_from: string | null // YYYY-MM-DD in `timezone`
+  analyzed_to: string | null
+  timezone: string
+  risk: HistoryRisk | ''
+  recommended_route: string
+  sort: 'newest' | 'oldest'
+  page: number
+  page_size: number
+}
+
+export interface TripSummary {
+  id: string
+  created_at: string
+  origin: string
+  destination: string
+  departure_utc: string
+  timezone: string
+  load_lb: number
+  status: RecommendationStatus
+  recommended_route: { id: string; label: string } | null
+  risk_level: RiskLevel | null // worst level on the recommended route
+}
+
+export interface TripHistoryPage {
+  results: TripSummary[]
+  count: number
+  page: number
+  pages: number
+}
+
 export interface AssistantChatRequest {
   message: string
   trip_id: string | null

@@ -12,6 +12,7 @@ For a trip (origin, destination, departure time, load weight) the app:
 5. **Recommends a route** using a strict priority order: fewest Severe miles → fewest High miles → lowest average risk → shortest time.
 6. Shows the routes, checkpoints, risk levels, ETAs and route summaries on a map, plus a **corridor weather heatmap with a 0–48 h forecast slider**.
 7. Answers questions about the trip through **RouteSafe Assistant**, an optional AI chat that explains the results.
+8. Lists earlier trips in **Trip History** and reopens each one exactly as it was saved.
 
 ---
 
@@ -22,6 +23,7 @@ For a trip (origin, destination, departure time, load weight) the app:
 - [External APIs](#external-apis)
 - [Business rules](#business-rules-as-implemented)
 - [Decisions where the assessment is silent](#decisions-where-the-assessment-is-silent)
+- [Trip History](#trip-history)
 - [RouteSafe Assistant](#routesafe-assistant)
 - [API reference](#api-reference)
 - [Environment variables](#environment-variables)
@@ -63,7 +65,7 @@ the built app at `http://127.0.0.1:8000/`.
 frontend/ (React 19 · TypeScript · Vite · Tailwind 4 · react-leaflet · TanStack Query · Zustand)
   src/api/          typed API client, response contracts, query hooks
   src/lib/          pure logic: validation, formatting, heatmap banding, truck position
-  src/store/        Zustand UI state (selected route/checkpoint, forecast hour, layer)
+  src/store/        Zustand UI state (view, selected route/checkpoint, forecast hour, layer), known trip ids
   src/components/   form, route cards, checkpoint list/details, forecast panel
   src/components/assistant/  chat button, chat window, conversation hook
   src/components/map/  RouteMap + CorridorHeatLayer (custom canvas layer)
@@ -77,6 +79,7 @@ backend/ (Django 5.2 · Django REST Framework)
   routing/services/route_risk.py   per-checkpoint evaluation, per-route aggregation
   routing/services/recommendation.py  lexicographic ranking, No Travel exclusion
   routing/services/trip_analysis.py   orchestration + response building
+  routing/services/trip_history.py    search, filters and paging over saved analyses
   routing/services/heatmap.py      corridor sampling, 49 hourly frames
   routing/services/http.py         shared session: timeouts, retries, error mapping
   routing/assistant/               chat: provider adapter, trip context, prompt, service
@@ -183,6 +186,28 @@ A strict lexicographic comparison, with no weighted score:
 
 ---
 
+## Trip History
+
+**Trip History** in the header lists earlier analyses, with search by origin or destination, filters for
+analysis date, overall risk and recommended route, newest/oldest sorting, and pages of 10. **Overall risk** is
+the worst level on the recommended route. A trip without one shows "No safe route" or "Unknown".
+
+**Whose trips are listed.** There are no user accounts: a trip's unguessable id is what grants access to it. A
+list of every trip would hand out those ids, so there isn't one. The browser remembers the ids of the
+trips it analyzed or opened (`localStorage`, up to 500), and the server searches only among those. To add an
+older trip, open its `?trip=<id>` link once. The list does not follow you to another browser, and clearing site
+data empties it. The trips themselves stay in the database.
+
+**Saved means saved.** A reopened trip shows the stored routes, checkpoint weather, risk levels, ETAs and
+recommendation. Nothing is fetched or calculated again, and a banner gives the original analysis time.
+
+**The corridor heatmap is not stored**, so a saved trip (also one opened by link or page reload) says it is
+unavailable. While the trip's 48-hour window lasts, a button can load the current forecast, marked
+"Not the original forecast". Storing the original would take one nullable JSON column on `TripAnalysis`, filled
+when a new trip's heatmap first loads. Older trips would still have none.
+
+---
+
 ## RouteSafe Assistant
 
 A chat window (button at the bottom right) that explains the open trip: why a route was recommended,
@@ -217,7 +242,7 @@ Choose Google Gemini or Anthropic, and restart the backend after setting the var
 **Gemini** (key from [Google AI Studio](https://aistudio.google.com/)):
 
 ```bash
-# .env in the repository root
+# backend/.env
 GEMINI_ENABLED=true
 GEMINI_API_KEY=...
 ```
@@ -283,8 +308,9 @@ Every response uses an envelope: success → `{"data": …}`, error → `{"error
 |---|---|
 | `GET /api/health/` | Liveness check. |
 | `POST /api/trips/analyze/` | Full analysis (routes, checkpoints, risk, recommendation). Saved; returns `201`. |
-| `GET /api/trips/<uuid>/` | Fetch a saved analysis. |
-| `GET /api/trips/<uuid>/heatmap/` | Corridor forecast: points × 49 hourly frames for wind/rain/snow. |
+| `GET /api/trips/<uuid>/` | Fetch a saved analysis, exactly as stored. |
+| `POST /api/trips/history/` | Page through saved trips. Read-only; see below. |
+| `GET /api/trips/<uuid>/heatmap/` | Corridor forecast: points × 49 hourly frames for wind/rain/snow. Always the provider's current data, not what the analysis used. |
 | `GET /api/geocode/?q=<text>` | Location autocomplete (min. 3 chars). |
 | `GET /api/geocode/reverse/?lat=&lon=` | Place name for a checkpoint (loaded when a checkpoint is opened). |
 | `GET /api/assistant/` | `{"available": bool, "max_message_length": int}`: whether an AI provider is configured, and its message limit. |
@@ -294,6 +320,21 @@ The assessment brief suggests separate `routes/generate` and `weather/checkpoint
 They are combined into `trips/analyze`, because checkpoint ETAs depend on the routes and the
 recommendation depends on every checkpoint. Splitting them would mean extra round trips and
 duplicated validation. The heatmap stays separate so it can load lazily.
+
+**`POST /api/trips/history/` body.** Only `trip_ids` is required (up to 500). It is a POST because the list can be
+too long for a URL.
+
+```json
+{
+  "trip_ids": ["…uuid…"], "search": "dallas",
+  "analyzed_from": "2026-12-01", "analyzed_to": "2026-12-31", "timezone": "America/Chicago",
+  "risk": "Severe", "recommended_route": "A", "sort": "newest", "page": 1, "page_size": 10
+}
+```
+
+`risk` is `Low`, `Moderate`, `High`, `Severe`, `no_safe_route` or `insufficient_data`. `page_size` is at most 50. The
+response is `{"data": {"results": […], "count", "page", "pages"}}`. Unknown ids are left out, and a page past the end
+returns the last one.
 
 **`POST /api/trips/analyze/` body**
 
@@ -342,7 +383,7 @@ Assistant only: `assistant_unavailable` (503, not configured), `assistant_busy` 
 
 ## Environment variables
 
-See [`.env.example`](.env.example) for the full list. For local development, put them in a `.env` file in the repository root: `manage.py` loads it, and variables set in the shell take priority. In production, set them on the hosting platform; gunicorn does not read `.env`. The main ones:
+See [`.env.example`](.env.example) for the full list. For local development, put them in `backend/.env`: `manage.py` loads it, and variables set in the shell take priority. In production, set them on the hosting platform; gunicorn does not read `.env`. The main ones:
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -376,9 +417,9 @@ Secrets stay on the server. The frontend only talks to this backend.
 ## Testing
 
 ```bash
-cd backend && DJANGO_DEBUG=true python -m pytest     # 188 tests
+cd backend && DJANGO_DEBUG=true python -m pytest     # 216 tests
 cd backend && ruff check . && ruff format --check .
-cd frontend && npm test                               # 72 tests (Vitest + Testing Library)
+cd frontend && npm test                               # 88 tests (Vitest + Testing Library)
 cd frontend && npm run lint && npm run build          # oxlint, tsc strict, Vite build
 ```
 
@@ -392,6 +433,10 @@ handling, API validation, upstream timeouts/errors, Valhalla error mapping, and 
 server field errors, loading state; route card badges and risk numbers; checkpoint details
 (weather-only vs load-adjusted risk, unavailable forecasts); slider range, clamping and layer
 legends; app-level loading, error, no-safe-route and shared-trip states.
+
+**Trip History coverage:** listing, paging, search, date/risk/route filters, sorting, invalid filters, trips outside
+the caller's list, and that reopening a trip returns the stored data unchanged with every provider and
+risk function disabled; in the UI, filters, paging, loading/empty/error states and opening a saved trip.
 
 **Assistant coverage:** valid and invalid requests, no provider, timeouts and provider errors, rate and daily
 limits, trip context, unknown trips, missing forecasts, forged or foreign conversation tokens and prompt

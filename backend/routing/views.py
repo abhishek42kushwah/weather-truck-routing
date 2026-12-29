@@ -14,10 +14,12 @@ from routing.serializers import (
     GeocodeQuerySerializer,
     ReverseGeocodeQuerySerializer,
     TripAnalyzeSerializer,
+    TripHistorySerializer,
 )
 from routing.services import geocoding
 from routing.services.heatmap import build_heatmap
 from routing.services.trip_analysis import TripRequest, analyze_trip
+from routing.services.trip_history import search_history
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +70,13 @@ def analyze(request):
 def trip_detail(request, analysis_id):
     analysis = get_object_or_404(TripAnalysis, pk=analysis_id)
     return Response({"data": _analysis_payload(analysis)})
+
+
+@api_view(["POST"])  # read-only; POST because the id list can be too long for a URL
+def trip_history(request):
+    serializer = TripHistorySerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    return Response({"data": search_history(**serializer.validated_data)})
 
 
 @api_view(["GET"])

@@ -18,17 +18,21 @@ export function formatWeight(lb: number): string {
 }
 
 /** Formats an ISO instant in the given IANA zone, e.g. "Tue, Dec 29, 2:15 PM CST". */
-export function formatDateTime(iso: string, timeZone: string, opts: { weekday?: boolean } = {}): string {
+export function formatDateTime(iso: string, timeZone: string, opts: { weekday?: boolean; year?: boolean } = {}): string {
   return new Intl.DateTimeFormat('en-US', {
     timeZone,
     weekday: opts.weekday === false ? undefined : 'short',
     month: 'short',
     day: 'numeric',
+    year: opts.year ? 'numeric' : undefined,
     hour: 'numeric',
     minute: '2-digit',
     timeZoneName: 'short',
   }).format(new Date(iso))
 }
+
+/** The viewer's own IANA zone, for times that belong to them rather than to a trip. */
+export const LOCAL_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 
 export function formatTime(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat('en-US', {

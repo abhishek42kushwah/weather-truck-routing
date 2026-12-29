@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Heatmap, WeatherLayer } from '../api/types'
-import { addHours, formatDateTime } from '../lib/format'
+import { LOCAL_TIME_ZONE, addHours, formatDateTime } from '../lib/format'
 import { frameMaxLevel, legendStops } from '../lib/heatmap'
 import { RISK_STYLES } from '../lib/risk'
 import { useTripStore, type HeatLayerChoice } from '../store/tripStore'
@@ -24,9 +24,11 @@ interface Props {
   onRetry?: () => void
   timeZone: string
   departureUtc: string
+  /** Set when a saved trip shows a forecast that is newer than its analysis. */
+  notOriginalFetchedAt?: number
 }
 
-export function ForecastPanel({ heatmap, isLoading, error, onRetry, timeZone, departureUtc }: Props) {
+export function ForecastPanel({ heatmap, isLoading, error, onRetry, timeZone, departureUtc, notOriginalFetchedAt }: Props) {
   const hour = useTripStore((s) => s.forecastHour)
   const setHour = useTripStore((s) => s.setForecastHour)
   const layer = useTripStore((s) => s.heatLayer)
@@ -71,6 +73,15 @@ export function ForecastPanel({ heatmap, isLoading, error, onRetry, timeZone, de
           ))}
         </div>
       </div>
+
+      {notOriginalFetchedAt !== undefined && (
+        <p className="mt-2 rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-900 ring-1 ring-amber-300/60">
+          <strong>Not the original forecast.</strong>{' '}
+          {notOriginalFetchedAt > 0 &&
+            `Fetched ${formatDateTime(new Date(notOriginalFetchedAt).toISOString(), LOCAL_TIME_ZONE, { weekday: false })}. `}
+          The saved routes, checkpoints and risk levels don’t use it.
+        </p>
+      )}
 
       <div className="mt-2 flex items-center gap-3">
         <button

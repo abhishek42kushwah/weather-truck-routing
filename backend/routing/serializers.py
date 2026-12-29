@@ -1,9 +1,12 @@
-from datetime import datetime
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from rest_framework import serializers
 
 from routing.services.checkpoints import ALLOWED_INTERVALS_MI, DEFAULT_INTERVAL_MI
+from routing.services.trip_analysis import ROUTE_IDS
+from routing.services.trip_history import RISK_FILTERS, SORTS
 
 MAX_LOAD_LB = 200_000  # input sanity bound only; risk rules are unaffected
 
@@ -53,6 +56,35 @@ class TripAnalyzeSerializer(serializers.Serializer):
         o, d = attrs["origin"], attrs["destination"]
         if abs(o["lat"] - d["lat"]) < 1e-4 and abs(o["lon"] - d["lon"]) < 1e-4:
             raise serializers.ValidationError({"destination": ["Destination must differ from origin."]})
+        return attrs
+
+
+class TripHistorySerializer(serializers.Serializer):
+    trip_ids = serializers.ListField(child=serializers.UUIDField(), max_length=500)
+    search = serializers.CharField(required=False, allow_blank=True, default="", max_length=100)
+    analyzed_from = serializers.DateField(required=False, allow_null=True, default=None)
+    analyzed_to = serializers.DateField(required=False, allow_null=True, default=None)
+    timezone = serializers.CharField(default="UTC", max_length=64, help_text="IANA zone the two dates are in.")
+    risk = serializers.ChoiceField(choices=RISK_FILTERS, required=False, allow_blank=True, default="")
+    recommended_route = serializers.ChoiceField(choices=list(ROUTE_IDS), required=False, allow_blank=True, default="")
+    sort = serializers.ChoiceField(choices=list(SORTS), default="newest")
+    page = serializers.IntegerField(min_value=1, default=1)
+    page_size = serializers.IntegerField(min_value=1, max_value=50, default=10)
+
+    def validate_timezone(self, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ValueError, OSError, KeyError) as exc:  # unknown zones raise a KeyError subclass
+            raise serializers.ValidationError("Unknown timezone.") from exc
+        return value
+
+    def validate(self, attrs):
+        start, end = attrs["analyzed_from"], attrs["analyzed_to"]
+        for field, value in (("analyzed_from", start), ("analyzed_to", end)):
+            if value and not date(2000, 1, 1) <= value <= date(2100, 1, 1):
+                raise serializers.ValidationError({field: ["Enter a date between 2000 and 2100."]})
+        if start and end and start > end:
+            raise serializers.ValidationError({"analyzed_to": ["The end date must not be before the start date."]})
         return attrs
 
 

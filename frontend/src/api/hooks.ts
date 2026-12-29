@@ -1,10 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './client'
-import type { TripAnalysis, TripAnalysisRequest } from './types'
+import type { TripAnalysis, TripAnalysisRequest, TripHistoryRequest } from './types'
 
 export const queryKeys = {
   trip: (id: string) => ['trip', id] as const,
   heatmap: (id: string) => ['heatmap', id] as const,
+  history: (request: TripHistoryRequest) => ['history', request] as const,
   geocode: (q: string) => ['geocode', q] as const,
   assistant: ['assistant'] as const,
   reverse: (lat: number, lon: number) => ['reverse', lat, lon] as const,
@@ -32,7 +33,16 @@ export function useHeatmap(id: string | null) {
     queryKey: queryKeys.heatmap(id ?? ''),
     queryFn: ({ signal }) => api.getHeatmap(id!, signal),
     enabled: Boolean(id),
-    staleTime: 15 * 60 * 1000,
+    staleTime: Infinity, // never swap in a newer forecast behind the user's back
+  })
+}
+
+export function useTripHistory(request: TripHistoryRequest, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.history(request),
+    queryFn: ({ signal }) => api.getHistory(request, signal),
+    enabled,
+    placeholderData: keepPreviousData, // the table stays put while a filter or page loads
   })
 }
 

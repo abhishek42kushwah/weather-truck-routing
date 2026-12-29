@@ -12,10 +12,15 @@ import { Header } from './components/Header'
 import { RecommendationPanel } from './components/RecommendationPanel'
 import { RouteCard } from './components/RouteCard'
 import { TripForm } from './components/TripForm'
+import { SavedAnalysisBanner } from './components/SavedAnalysisBanner'
+import { SavedForecastNotice } from './components/SavedForecastNotice'
+import { TripHistory } from './components/TripHistory'
 import { Spinner } from './components/ui/Spinner'
+import { addHours } from './lib/format'
 import { dismissError, showError } from './lib/toast'
-import { readTripIdFromUrl, writeTripIdToUrl } from './lib/url'
+import { isHistoryUrl, readTripIdFromUrl, writeHistoryToUrl, writeTripIdToUrl } from './lib/url'
 import { mapServerErrors, type TripFormErrors } from './lib/validation'
+import { rememberTrip } from './store/knownTrips'
 import { useTripStore } from './store/tripStore'
 
 /** Errors the form shows next to its own inputs; everything else goes to a toast. */
@@ -30,7 +35,16 @@ function defaultRouteId(analysis: TripAnalysis): string | null {
   return analysis.recommendation.route_id ?? analysis.routes[0]?.id ?? null
 }
 
+/** The heatmap covers the 48 hours after departure; once they are over there is no forecast left to show. */
+function hasUpcomingForecast(analysis: TripAnalysis): boolean {
+  return new Date(addHours(analysis.departure_utc, 48)).getTime() > Date.now()
+}
+
 export default function App() {
+  const view = useTripStore((s) => s.view)
+  const setView = useTripStore((s) => s.setView)
+  const liveAnalysisId = useTripStore((s) => s.liveAnalysisId)
+  const setLiveAnalysis = useTripStore((s) => s.setLiveAnalysis)
   const analysisId = useTripStore((s) => s.analysisId)
   const setAnalysis = useTripStore((s) => s.setAnalysis)
   const selectedRouteId = useTripStore((s) => s.selectedRouteId)
@@ -38,6 +52,7 @@ export default function App() {
   const selectedCheckpoint = useTripStore((s) => s.selectedCheckpoint)
   const selectCheckpoint = useTripStore((s) => s.selectCheckpoint)
   const [formKey, setFormKey] = useState(0)
+  const [currentForecastFor, setCurrentForecastFor] = useState<string | null>(null)
 
   const analyze = useAnalyzeTrip()
   const resetAnalyze = analyze.reset
@@ -45,6 +60,8 @@ export default function App() {
   // Restore a shared/bookmarked analysis from ?trip=<id>, and follow browser navigation.
   useEffect(() => {
     const sync = () => {
+      if (isHistoryUrl()) return setView('history') // the trip behind it stays as it is
+      setView('plan')
       resetAnalyze()
       dismissError()
       setAnalysis(readTripIdFromUrl())
@@ -52,17 +69,23 @@ export default function App() {
     sync()
     window.addEventListener('popstate', sync)
     return () => window.removeEventListener('popstate', sync)
-  }, [setAnalysis, resetAnalyze])
+  }, [setView, setAnalysis, resetAnalyze])
 
   const trip = useTrip(analysisId)
-  const heatmap = useHeatmap(trip.data ? analysisId : null)
+  // Only the checkpoint weather is stored. For a saved trip the heatmap would be a newer forecast,
+  // so it is loaded only on request and labelled as such.
+  const isSaved = analysisId !== null && analysisId !== liveAnalysisId
+  const showHeatmap = !isSaved || currentForecastFor === analysisId
+  const heatmap = useHeatmap(trip.data && showHeatmap ? analysisId : null)
   // Per-call callbacks are dropped by reset(), so leaving a trip abandons its pending re-analysis.
   const submitTrip = (req: TripAnalysisRequest) => {
     dismissError()
     analyze.mutate(req, {
       onSuccess: (result) => {
+        setLiveAnalysis(result.id)
         setAnalysis(result.id, defaultRouteId(result))
-        writeTripIdToUrl(result.id)
+        // If the user went to Trip History meanwhile, leave them there.
+        if (useTripStore.getState().view === 'plan') writeTripIdToUrl(result.id)
       },
       onError: (error) => {
         if (!formErrors(error)) showError(error, { onRetry: () => submitTrip(req) })
@@ -82,6 +105,10 @@ export default function App() {
   }, [tripError, refetchTrip])
 
   const analysis = trip.data
+  const loadedId = analysis?.id
+  useEffect(() => {
+    if (loadedId) rememberTrip(loadedId)
+  }, [loadedId])
   useEffect(() => {
     if (analysis && !selectedRouteId) selectRoute(defaultRouteId(analysis) ?? '')
   }, [analysis, selectedRouteId, selectRoute])
@@ -100,20 +127,42 @@ export default function App() {
     setFormKey((k) => k + 1)
   }
 
+  const navigate = (next: 'plan' | 'history') => {
+    if (next === view) return
+    dismissError()
+    setView(next)
+    if (next === 'history') writeHistoryToUrl()
+    else writeTripIdToUrl(analysisId)
+  }
+
+  const openSaved = (id: string) => {
+    analyze.reset() // a pending analysis must not replace the trip being opened
+    dismissError()
+    setLiveAnalysis(null)
+    setCurrentForecastFor(null)
+    setAnalysis(id)
+    setView('plan')
+    writeTripIdToUrl(id)
+  }
+
   return (
     <div className="flex min-h-full flex-col lg:h-full">
       <Toaster
         position="top-right"
         containerStyle={{ top: 72 }} // below the header, so "New trip" stays clickable
       />
-      <Header analysis={analysis} onNewTrip={newTrip} />
-      <div className="flex flex-1 flex-col lg:min-h-0 lg:flex-row">
+      <Header view={view} analysis={view === 'plan' ? analysis : undefined} onNavigate={navigate} onNewTrip={newTrip} />
+      {view === 'history' && <TripHistory onOpen={openSaved} onPlan={() => navigate('plan')} />}
+      {/* Hidden rather than unmounted, so the map isn't built again on every visit to Trip History. */}
+      <div className={view === 'plan' ? 'flex flex-1 flex-col lg:min-h-0 lg:flex-row' : 'hidden'}>
         <aside className="order-2 w-full shrink-0 space-y-4 border-slate-200 bg-slate-50 p-4 pb-24 lg:order-1 lg:pb-4 lg:w-[420px] lg:overflow-y-auto lg:border-r">
+          {analysis && isSaved && <SavedAnalysisBanner analysis={analysis} onBack={() => navigate('history')} />}
           <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <h1 className="mb-3 text-sm font-semibold text-slate-900">Plan a trip</h1>
             <TripForm
               key={`${formKey}-${analysis?.id ?? 'new'}`}
               initial={analysis?.request}
+              rerunOnInterval={!isSaved}
               isPending={analyze.isPending}
               serverErrors={formErrors(analyze.error)}
               onSubmit={submitTrip}
@@ -180,14 +229,21 @@ export default function App() {
           </div>
           {analysis && (
             <div className="border-b border-slate-200 bg-slate-50 p-3 lg:absolute lg:right-20 lg:bottom-3 lg:z-[1000] lg:w-[620px] lg:max-w-[calc(100%-5.75rem)] lg:border-0 lg:bg-transparent lg:p-0">
-              <ForecastPanel
-                heatmap={heatmap.data}
-                isLoading={heatmap.isFetching}
-                error={heatmap.error}
-                onRetry={() => void heatmap.refetch()}
-                timeZone={analysis.timezone}
-                departureUtc={analysis.departure_utc}
-              />
+              {showHeatmap ? (
+                <ForecastPanel
+                  heatmap={heatmap.data}
+                  isLoading={heatmap.isFetching}
+                  error={heatmap.error}
+                  onRetry={() => void heatmap.refetch()}
+                  timeZone={analysis.timezone}
+                  departureUtc={analysis.departure_utc}
+                  notOriginalFetchedAt={isSaved ? heatmap.dataUpdatedAt : undefined}
+                />
+              ) : (
+                <SavedForecastNotice
+                  onShowCurrent={hasUpcomingForecast(analysis) ? () => setCurrentForecastFor(analysis.id) : undefined}
+                />
+              )}
             </div>
           )}
         </main>

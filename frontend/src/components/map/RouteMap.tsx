@@ -23,10 +23,25 @@ function FitToAnalysis({ analysis }: { analysis: TripAnalysis | undefined }) {
   useEffect(() => {
     if (!analysis || fittedFor.current === analysis.id || analysis.routes.length === 0) return
     fittedFor.current = analysis.id
+    map.invalidateSize({ pan: false }) // the size is stale if the window changed while the map was hidden
     const bounds = L.latLngBounds([])
     analysis.routes.forEach((r) => bounds.extend(r.bbox))
     map.fitBounds(bounds, { padding: [40, 40] })
   }, [analysis, map])
+  return null
+}
+
+/** The map stays mounted while Trip History covers it, so its size is measured again when it returns. */
+function TrackSize() {
+  const map = useMap()
+  useEffect(() => {
+    const container = map.getContainer()
+    const observer = new ResizeObserver(() => {
+      if (container.offsetWidth > 0) map.invalidateSize({ pan: false })
+    })
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [map])
   return null
 }
 
@@ -221,6 +236,7 @@ export function RouteMap({ analysis, heatmap }: Props) {
     <MapContainer center={US_CENTER} zoom={4} preferCanvas className="h-full w-full" zoomControl={false}>
       <TileLayer attribution={TILE_ATTRIBUTION} url={TILE_URL} maxZoom={19} className="basemap-muted" />
       <Pane name="checkpoints" style={{ zIndex: 620 }} />
+      <TrackSize />
       <FitToAnalysis analysis={analysis} />
       {heatmap && heatLayer !== 'off' && <HeatLayer heatmap={heatmap} layer={heatLayer} hour={forecastHour} />}
       {ordered.map((route) => (

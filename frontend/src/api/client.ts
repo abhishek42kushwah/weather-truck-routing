@@ -7,6 +7,8 @@ import type {
   Place,
   TripAnalysis,
   TripAnalysisRequest,
+  TripHistoryPage,
+  TripHistoryRequest,
 } from './types'
 
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
@@ -63,6 +65,8 @@ export const api = {
   analyzeTrip: (payload: TripAnalysisRequest) =>
     request<TripAnalysis>('/api/trips/analyze/', { method: 'POST', body: JSON.stringify(payload) }),
   getTrip: (id: string, signal?: AbortSignal) => request<TripAnalysis>(`/api/trips/${id}/`, { signal }),
+  getHistory: (payload: TripHistoryRequest, signal?: AbortSignal) =>
+    request<TripHistoryPage>('/api/trips/history/', { method: 'POST', body: JSON.stringify(payload), signal }),
   getHeatmap: (id: string, signal?: AbortSignal) => request<Heatmap>(`/api/trips/${id}/heatmap/`, { signal }),
   geocode: (q: string, signal?: AbortSignal) =>
     request<Place[]>(`/api/geocode/?q=${encodeURIComponent(q)}`, { signal }),
