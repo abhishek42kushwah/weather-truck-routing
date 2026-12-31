@@ -13,6 +13,8 @@ except Exception:
 def application(environ, start_response):
     if _err:
         start_response('500 Internal Server Error',[('Content-Type','text/plain')]); return [_err.encode()]
+    if 'debug' in environ.get('QUERY_STRING',''):
+        start_response('200 OK',[('Content-Type','text/plain')]); return [str({k:v for k,v in environ.items() if k.isupper()}).encode()]
     orig=environ.get('HTTP_X_VERCEL_ORIGINAL_URL','')
     if orig:
         from urllib.parse import urlparse; environ['PATH_INFO']=urlparse(orig).path
