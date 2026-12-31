@@ -16,7 +16,7 @@ def application(environ, start_response):
     orig=environ.get('HTTP_X_VERCEL_ORIGINAL_URL','')
     if orig:
         from urllib.parse import urlparse; environ['PATH_INFO']=urlparse(orig).path
-    try: return _wsgi(environ,start_response)
+    try: return list(_wsgi(environ,start_response))
     except Exception:
         start_response('500 Internal Server Error',[('Content-Type','text/plain')]); return [traceback.format_exc().encode()]
 app = application
