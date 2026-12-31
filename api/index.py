@@ -23,4 +23,7 @@ def app(environ, start_response):
         environ['PATH_INFO'] = urlparse(orig).path
     elif environ.get('PATH_INFO','').startswith('/api/index'):
         environ['PATH_INFO'] = '/api/health/'
-    return _wsgi(environ, start_response)
+    try:
+        return _wsgi(environ, start_response)
+    except Exception as e:
+        import traceback; body=traceback.format_exc().encode(); start_response('500 Internal Server Error',[('Content-Type','text/plain')]); return [body]
