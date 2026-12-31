@@ -30,7 +30,10 @@ function mockFetch(server: () => Response, direct: (name: string) => Response) {
 }
 
 beforeEach(resetPlaceFallback)
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
 
 describe('place search fallback', () => {
   it('is not used while the server works', async () => {
@@ -57,6 +60,20 @@ describe('place search fallback', () => {
   it('keeps the server error when the fallback fails as well', async () => {
     mockFetch(upstreamError, () => jsonResponse({}, 500))
     await expect(api.geocode('bhopal')).rejects.toMatchObject({ status: 502, message: 'Place search is down' })
+  })
+
+  it('goes first in browser-first builds, with the server as the backup', async () => {
+    vi.stubEnv('VITE_PLACE_SEARCH', 'browser')
+    let directWorks = true
+    const calls = mockFetch(
+      () => jsonResponse({ data: [] }),
+      () => (directWorks ? jsonResponse({ results: [bhopal] }) : jsonResponse({}, 500)),
+    )
+    await expect(api.geocode('bhopal')).resolves.toHaveLength(1)
+    expect(calls.server).toBe(0)
+    directWorks = false
+    await expect(api.geocode('bhopal')).resolves.toEqual([])
+    expect(calls.server).toBe(1)
   })
 
   it('does not go around rejected or rate limited requests', async () => {

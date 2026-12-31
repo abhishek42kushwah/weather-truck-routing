@@ -117,7 +117,7 @@ responses are cached in Django's cache (routes 30 min, weather 30 min, geocoding
 | Weather | **Open-Meteo** forecast API | Hourly `wind_speed_10m`, `rain`, `showers`, `snowfall` in mph/inches; up to 16 days; many locations per request. No key. |
 | Weather fallback | **MET Norway** Locationforecast | Used when Open-Meteo fails or is rate limited. Hourly for about 2.5 days. Hours it doesn't cover, and rain/snow while snow or sleet falls (it gives water, not depth), are unavailable, never zero. Results name the provider that was used. No key. |
 | Geocoding | **Photon** (komoot) | Built for search-as-you-type. Nominatim's usage policy forbids autocomplete. No key. |
-| Place search fallback | **Open-Meteo** geocoding, called from the browser | Used only when the server's place search fails (free hosts' shared IPs are often refused). Cities and towns, not street addresses. No key. |
+| Place search fallback | **Open-Meteo** geocoding, called from the browser | Used when the server's place search fails (free hosts' shared IPs are often refused), or first with `VITE_PLACE_SEARCH=browser`. Cities and towns, not street addresses. No key. |
 | Assistant (optional) | **Google Gemini** or **Anthropic** (Claude) | Explains results in plain language. Needs credentials. |
 | Basemap | OpenStreetMap tiles | Configurable through `VITE_TILE_URL` (CARTO's free tiles now require a key). |
 
@@ -414,19 +414,20 @@ See [`.env.example`](.env.example) for the full list. For local development, put
 | `AI_REFUSAL_FALLBACK` | `true` | Lets Anthropic retry a declined question on another Claude model. |
 | `AI_TIMEOUT_SECONDS`, `AI_RATE_LIMIT`, `AI_DAILY_LIMIT`, `AI_MAX_CONCURRENT` | see [Limits](#limits) | Assistant time and cost limits. |
 | `VITE_API_BASE_URL` | empty | Build-time. Empty = same origin. |
+| `VITE_PLACE_SEARCH` | empty | Build-time. `browser` searches places from the browser first (cities and towns only) and asks the server only if that fails. Set in `vercel.json`, because the free backend host can't reach Photon. |
 | `VITE_TILE_URL` | OSM tiles | Build-time basemap URL. |
 
-Secrets stay on the server. The frontend talks to this backend, the map tile server and, only when the backend's
-place search fails, directly to Open-Meteo.
+Secrets stay on the server. The frontend talks to this backend, the map tile server and, for the
+place search fallback, directly to Open-Meteo.
 
 ---
 
 ## Testing
 
 ```bash
-cd backend && DJANGO_DEBUG=true python -m pytest     # 232 tests
+cd backend && DJANGO_DEBUG=true python -m pytest     # 234 tests
 cd backend && ruff check . && ruff format --check .
-cd frontend && npm test                               # 101 tests (Vitest + Testing Library)
+cd frontend && npm test                               # 102 tests (Vitest + Testing Library)
 cd frontend && npm run lint && npm run build          # oxlint, tsc strict, Vite build
 ```
 

@@ -1,1 +1,1 @@
-{"buildCommand": "cd frontend && VITE_API_BASE_URL=https://routesafe-6ln5.onrender.com npm ci && VITE_API_BASE_URL=https://routesafe-6ln5.onrender.com npm run build && cp -r dist ../public", "outputDirectory": "public", "framework": null}
+{"buildCommand": "cd frontend && VITE_API_BASE_URL=https://routesafe-6ln5.onrender.com npm ci && VITE_PLACE_SEARCH=browser VITE_API_BASE_URL=https://routesafe-6ln5.onrender.com npm run build && cp -r dist ../public", "outputDirectory": "public", "framework": null}

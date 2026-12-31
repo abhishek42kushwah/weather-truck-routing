@@ -19,7 +19,7 @@ export function LocationAutocomplete({ label, value, onChange, error, placeholde
   const [text, setText] = useState(value?.label ?? '')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
-  const debounced = useDebouncedValue(text, 300)
+  const debounced = useDebouncedValue(text, 500)
   const searching = open && !value && debounced.trim().length >= 3
   const { data: results = [], isFetching, isError, isPlaceholderData } = useGeocode(searching ? debounced : '')
 

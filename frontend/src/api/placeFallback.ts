@@ -4,7 +4,8 @@ import type { Place } from './types'
  * Backup place search, straight from the browser to Open-Meteo (free, no key).
  *
  * Free hosts share one outgoing IP between many apps, and public geocoders often refuse it. The
- * visitor's own connection is not affected. Used only after our server's search has failed.
+ * visitor's own connection is not affected. Used after our server's search has failed, or first when
+ * the build sets VITE_PLACE_SEARCH=browser (for hosts where the server's search is known to fail).
  * Finds cities and towns, not street addresses. Not Photon: it answers 403 to our deployed site.
  */
 const SEARCH_URL = 'https://geocoding-api.open-meteo.com/v1/search'
@@ -28,14 +29,14 @@ export function resetPlaceFallback() {
   skipServerUntil = 0
 }
 
-/** Runs `server`; if `isServerFailure` accepts its error, runs `direct` instead. */
+/** Runs `server`, then `direct` if `isServerFailure` accepts the error. Browser-first builds do the reverse. */
 export async function withPlaceFallback(
   server: () => Promise<Place[]>,
   direct: () => Promise<Place[]>,
   isServerFailure: (error: unknown) => boolean,
   signal?: AbortSignal,
 ): Promise<Place[]> {
-  if (Date.now() < skipServerUntil) {
+  if (import.meta.env.VITE_PLACE_SEARCH === 'browser' || Date.now() < skipServerUntil) {
     try {
       return await direct()
     } catch {
