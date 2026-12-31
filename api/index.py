@@ -19,3 +19,4 @@ def application(environ, start_response):
     try: return _wsgi(environ,start_response)
     except Exception:
         start_response('500 Internal Server Error',[('Content-Type','text/plain')]); return [traceback.format_exc().encode()]
+app = application
