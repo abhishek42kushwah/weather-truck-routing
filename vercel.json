@@ -1,1 +1,1 @@
-{"buildCommand":"cd frontend && npm ci && npm run build && cp -r dist ../public","outputDirectory":"public","framework":null,"functions":{"api/index.py":{"runtime":"@vercel/python@4.3.1","includeFiles":"backend/**"}},"rewrites":[{"source":"/api/(.*)","destination":"/api/index.py"}]}
+{"buildCommand": "cd frontend && VITE_API_BASE_URL=https://routesafe-6ln5.onrender.com npm ci && VITE_API_BASE_URL=https://routesafe-6ln5.onrender.com npm run build && cp -r dist ../public", "outputDirectory": "public", "framework": null}
