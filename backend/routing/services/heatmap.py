@@ -6,7 +6,7 @@ coarse grid. All 49 hourly frames are fetched in one go so the client's forecast
 slider never waits on the network.
 
 This is a corridor sample of point forecasts, not a radar or gridded raster product:
-Open-Meteo provides point forecasts only.
+the providers offer point forecasts only.
 """
 
 from __future__ import annotations
@@ -97,5 +97,5 @@ def build_heatmap(analysis_result: dict, now: datetime | None = None) -> dict:
         "layers": layers,
         "units": {"wind": "mph", "rain": "in/hr", "snow": "in/hr"},
         "thresholds": threshold_table(),
-        "provider": "Open-Meteo",
+        "provider": weather.source_label(series.values()),
     }

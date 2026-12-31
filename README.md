@@ -115,6 +115,7 @@ responses are cached in Django's cache (routes 30 min, weather 30 min, geocoding
 |---|---|---|
 | Routing | **Valhalla** (FOSSGIS public server) | Real **truck** costing; native `alternates`; per-maneuver times that make checkpoint ETAs reflect road speeds. No key. |
 | Weather | **Open-Meteo** forecast API | Hourly `wind_speed_10m`, `rain`, `showers`, `snowfall` in mph/inches; up to 16 days; many locations per request. No key. |
+| Weather fallback | **MET Norway** Locationforecast | Used when Open-Meteo fails or is rate limited. Hourly for about 2.5 days. Hours it doesn't cover, and rain/snow while snow or sleet falls (it gives water, not depth), are unavailable, never zero. Results name the provider that was used. No key. |
 | Geocoding | **Photon** (komoot) | Built for search-as-you-type. Nominatim's usage policy forbids autocomplete. No key. |
 | Assistant (optional) | **Google Gemini** or **Anthropic** (Claude) | Explains results in plain language. Needs credentials. |
 | Basemap | OpenStreetMap tiles | Configurable through `VITE_TILE_URL` (CARTO's free tiles now require a key). |
@@ -421,7 +422,7 @@ Secrets stay on the server. The frontend only talks to this backend.
 ## Testing
 
 ```bash
-cd backend && DJANGO_DEBUG=true python -m pytest     # 221 tests
+cd backend && DJANGO_DEBUG=true python -m pytest     # 231 tests
 cd backend && ruff check . && ruff format --check .
 cd frontend && npm test                               # 96 tests (Vitest + Testing Library)
 cd frontend && npm run lint && npm run build          # oxlint, tsc strict, Vite build

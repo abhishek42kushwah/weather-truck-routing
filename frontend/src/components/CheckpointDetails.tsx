@@ -8,6 +8,7 @@ interface Props {
   route: RouteOption
   checkpoint: Checkpoint
   timeZone: string
+  provider: string // who supplied this trip's weather
   onClose: () => void
 }
 
@@ -20,7 +21,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   )
 }
 
-export function CheckpointDetails({ route, checkpoint: cp, timeZone, onClose }: Props) {
+export function CheckpointDetails({ route, checkpoint: cp, timeZone, provider, onClose }: Props) {
   const place = useReverseGeocode(cp.lat, cp.lon)
   const w = cp.weather
   const r = cp.risk
@@ -100,7 +101,7 @@ export function CheckpointDetails({ route, checkpoint: cp, timeZone, onClose }: 
       )}
       {w && (
         <p className="mt-2 text-[11px] text-slate-400">
-          Forecast hour ending {formatDateTime(w.valid_hour_utc, timeZone, { weekday: false })} · Open-Meteo
+          Forecast hour ending {formatDateTime(w.valid_hour_utc, timeZone, { weekday: false })} · {provider}
         </p>
       )}
     </section>

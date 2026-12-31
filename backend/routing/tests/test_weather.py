@@ -1,13 +1,16 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from django.core.cache import cache
 
+from routing.exceptions import ExternalServiceError
 from routing.risk.engine import classify_rain
 from routing.services import weather
 from routing.services.weather import ceil_hour, floor_hour, forecast_limit, parse_series
 from routing.tests.factories import series
 
 START = datetime(2026, 12, 28, 0, 0, tzinfo=UTC)
+HOUR = timedelta(hours=1)
 
 
 def test_wind_is_interpolated_between_hours():
@@ -105,3 +108,56 @@ def test_timezone_is_resolved_without_the_forecast_provider(monkeypatch, point, 
 
     monkeypatch.setattr(weather, "request_json", offline)
     assert weather.get_timezone(point) == zone
+
+
+def metno(hours):
+    """A MET Norway body from (wind m/s, mm in the next hour, symbol) per hour; mm None = no hourly value."""
+    timeseries = []
+    for i, (wind, amount, symbol) in enumerate(hours):
+        data = {"instant": {"details": {"wind_speed": wind}}}
+        if amount is not None:
+            data["next_1_hours"] = {"summary": {"symbol_code": symbol}, "details": {"precipitation_amount": amount}}
+        timeseries.append({"time": f"{START + timedelta(hours=i):%Y-%m-%dT%H:%M:%SZ}", "data": data})
+    return {"properties": {"timeseries": timeseries}}
+
+
+def test_fallback_converts_units_and_stamps_precipitation_after_its_hour():
+    s = weather.parse_metno(metno([(10, 2.54, "rain"), (20, 0, "cloudy"), (5, 0, "fair_day")]), START, START + 2 * HOUR)
+    assert s.wind_mph == pytest.approx((22.3694, 44.7388, 11.1847))
+    assert s.rain_in[1:] == pytest.approx((0.1, 0.0))
+    assert s.snow_in[1:] == (0.0, 0.0)
+
+
+def test_fallback_never_reports_missing_hours_as_calm_and_dry():
+    s = weather.parse_metno(metno([(10, 0, "cloudy"), (10, None, "")]), START, START + 5 * HOUR)
+    assert s.wind_mph[2:] == (None,) * 4
+    assert s.rain_in[0] is None and s.rain_in[2:] == (None,) * 4
+    assert s.snow_in[2:] == (None,) * 4
+    assert s.reading_at(START + 3 * HOUR) is None
+
+
+@pytest.mark.parametrize("symbol", ["heavysnow", "lightsnowshowers_day", "sleet", ""])
+def test_fallback_snowfall_is_unavailable_not_zero(symbol):
+    s = weather.parse_metno(metno([(10, 3.0, symbol), (10, 0, "cloudy")]), START, START + HOUR)
+    assert (s.rain_in[1], s.snow_in[1]) == (None, None)
+    assert s.reading_at(START + timedelta(minutes=30)) is None
+
+
+def test_fallback_is_used_only_when_open_meteo_fails(monkeypatch):
+    cache.clear()
+    calls = []
+
+    def request(provider, *args, **kwargs):
+        calls.append(provider)
+        if provider == weather.PROVIDER:
+            raise ExternalServiceError(provider, "rate limit reached")
+        return metno([(10, 0, "cloudy")] * 4)
+
+    monkeypatch.setattr(weather, "request_json", request)
+    result = weather.fetch_hourly([(40.0, -100.0)], START, START + 2 * HOUR)
+    assert result[(40.0, -100.0)].source == "MET Norway"
+    weather.fetch_hourly([(41.0, -100.0)], START, START + 2 * HOUR)
+    cache.clear()
+    # The second lookup doesn't wait for Open-Meteo to fail again.
+    assert calls == [weather.PROVIDER, weather.METNO_PROVIDER, weather.METNO_PROVIDER]
+    assert result[(40.0, -100.0)].wind_mph[1] == pytest.approx(22.3694)

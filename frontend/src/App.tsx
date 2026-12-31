@@ -197,6 +197,7 @@ export default function App() {
               </section>
               {selectedRoute && checkpoint && (
                 <CheckpointDetails
+                  provider={analysis.forecast.provider}
                   route={selectedRoute}
                   checkpoint={checkpoint}
                   timeZone={analysis.timezone}

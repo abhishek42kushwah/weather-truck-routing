@@ -113,7 +113,7 @@ def analyze_trip(req: TripRequest, now: datetime | None = None) -> dict:
         "timezone": tz_name,
         "departure_utc": departure_utc.isoformat(),
         "forecast": {
-            "provider": "Open-Meteo",
+            "provider": weather.source_label(series.values()),
             "generated_at": now.isoformat(),
             "horizon_end_utc": horizon.isoformat(),
         },

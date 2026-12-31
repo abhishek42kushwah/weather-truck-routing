@@ -21,13 +21,25 @@ def search(query: str, limit: int = MAX_RESULTS) -> list[dict]:
     if cached is not None:
         return cached
 
-    body = request_json(
-        PROVIDER,
-        "GET",
-        f"{settings.PHOTON_URL}/api/",
-        params={"q": query, "limit": limit, "lang": "en"},
-        timeout=8,
-    )
+    try:
+        body = request_json(
+            PROVIDER, "GET", f"{settings.PHOTON_URL}/api/", params={"q": query, "limit": limit, "lang": "en"}, timeout=8
+        )
+    except Exception:
+        data = request_json(
+            PROVIDER,
+            "GET",
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": query, "format": "jsonv2", "limit": limit},
+            timeout=8,
+        )
+        results = [
+            {"label": d.get("display_name", ""), "lat": float(d["lat"]), "lon": float(d["lon"])}
+            for d in data
+            if d.get("display_name")
+        ]
+        cache.set(key, results, GEOCODE_CACHE_SECONDS)
+        return results
     results = []
     seen = set()
     with parsing(PROVIDER):

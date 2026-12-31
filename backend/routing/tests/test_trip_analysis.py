@@ -1,8 +1,10 @@
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
 
 from routing.services import routing, weather
+from routing.services.heatmap import build_heatmap
 from routing.services.trip_analysis import InvalidTripError, TripRequest, analyze_trip
 from routing.tests.factories import DEPARTURE, NOW, series, straight_route
 
@@ -50,6 +52,25 @@ def test_load_rule_applied_end_to_end(fake_providers):
     assert light["routes"][0]["risk"]["miles"]["Severe"] == pytest.approx(100, abs=0.01)
     assert heavy["routes"][0]["risk"]["status"] == "no_travel"
     assert heavy["recommendation"]["status"] == "no_safe_route"
+
+
+@pytest.mark.parametrize(
+    "sources, label",
+    [
+        (["Open-Meteo"], "Open-Meteo"),
+        (["MET Norway"], "MET Norway"),
+        (["MET Norway", "Open-Meteo"], "Open-Meteo and MET Norway"),
+    ],
+)
+def test_result_names_the_provider_that_supplied_the_weather(fake_providers, monkeypatch, sources, label):
+    def fetch(points, start, end):
+        s = series(weather.floor_hour(start), hours=72)
+        return {weather.snap(p): replace(s, source=sources[i % len(sources)]) for i, p in enumerate(points)}
+
+    monkeypatch.setattr(weather, "fetch_hourly", fetch)
+    result = analyze_trip(request(), now=NOW)
+    assert result["forecast"]["provider"] == label
+    assert build_heatmap(result, now=NOW)["provider"] == label
 
 
 def test_fewer_than_three_routes_is_reported(fake_providers):
