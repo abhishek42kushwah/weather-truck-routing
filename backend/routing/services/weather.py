@@ -159,7 +159,10 @@ def _fetch_chunk(points: list[LatLon], start: datetime, end: datetime) -> dict[L
     }
     if settings.OPEN_METEO_API_KEY:
         params["apikey"] = settings.OPEN_METEO_API_KEY
-    body = request_json(PROVIDER, "GET", f"{settings.OPEN_METEO_URL}/v1/forecast", params=params)
+    try:
+        body = request_json(PROVIDER, "GET", f"{settings.OPEN_METEO_URL}/v1/forecast", params=params)
+    except Exception:
+        return {p:_fetch_metno(p,start,end) for p in points}
     locations = body if isinstance(body, list) else [body]
     if len(locations) != len(points):
         raise ExternalServiceError(PROVIDER, "returned an unexpected number of locations")
@@ -206,3 +209,14 @@ def get_timezone(point: LatLon) -> str:
     tz = body.get("timezone") or "UTC"
     cache.set(key, tz, TIMEZONE_CACHE_SECONDS)
     return tz
+
+def _fetch_metno(point,start,end):
+    body=request_json(PROVIDER,"GET","https://api.met.no/weatherapi/locationforecast/2.0/compact",params={"lat":point[0],"lon":point[1]},timeout=15)
+    series={}
+    for e in body["properties"]["timeseries"]:
+        t=datetime.fromisoformat(e["time"].replace("Z","+00:00"))
+        d=e["data"]["instant"]["details"]; nxt=e["data"].get("next_1_hours",{}).get("details",{})
+        series[t]=(d.get("wind_speed",0)*2.23694,None,nxt.get("precipitation_amount",0)/25.4,0.0)
+    hours=int((end-start).total_seconds()//3600)+1
+    vals=[series.get(start+timedelta(hours=i),(0.0,None,0.0,0.0)) for i in range(hours)]
+    return HourlySeries(start=start,wind_mph=tuple(v[0] for v in vals),gust_mph=tuple(v[1] for v in vals),rain_in=tuple(v[2] for v in vals),snow_in=tuple(v[3] for v in vals))
