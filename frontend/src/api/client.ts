@@ -1,3 +1,4 @@
+import { searchPlacesDirect, withPlaceFallback } from './placeFallback'
 import type {
   ApiErrorBody,
   AssistantChatReply,
@@ -61,6 +62,8 @@ async function request<T>(path: string, init?: RequestInit & { signal?: AbortSig
   return (body as { data: T }).data
 }
 
+const isServerFailure = (error: unknown) => error instanceof ApiError && error.status >= 500
+
 export const api = {
   analyzeTrip: (payload: TripAnalysisRequest) =>
     request<TripAnalysis>('/api/trips/analyze/', { method: 'POST', body: JSON.stringify(payload) }),
@@ -69,7 +72,12 @@ export const api = {
     request<TripHistoryPage>('/api/trips/history/', { method: 'POST', body: JSON.stringify(payload), signal }),
   getHeatmap: (id: string, signal?: AbortSignal) => request<Heatmap>(`/api/trips/${id}/heatmap/`, { signal }),
   geocode: (q: string, signal?: AbortSignal) =>
-    request<Place[]>(`/api/geocode/?q=${encodeURIComponent(q)}`, { signal }),
+    withPlaceFallback(
+      () => request<Place[]>(`/api/geocode/?q=${encodeURIComponent(q)}`, { signal }),
+      () => searchPlacesDirect(q, signal),
+      isServerFailure,
+      signal,
+    ),
   reverseGeocode: (lat: number, lon: number, signal?: AbortSignal) =>
     request<{ label: string | null }>(`/api/geocode/reverse/?lat=${lat}&lon=${lon}`, { signal }),
   assistantStatus: (signal?: AbortSignal) => request<AssistantStatus>('/api/assistant/', { signal }),

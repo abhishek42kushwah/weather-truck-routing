@@ -117,6 +117,7 @@ responses are cached in Django's cache (routes 30 min, weather 30 min, geocoding
 | Weather | **Open-Meteo** forecast API | Hourly `wind_speed_10m`, `rain`, `showers`, `snowfall` in mph/inches; up to 16 days; many locations per request. No key. |
 | Weather fallback | **MET Norway** Locationforecast | Used when Open-Meteo fails or is rate limited. Hourly for about 2.5 days. Hours it doesn't cover, and rain/snow while snow or sleet falls (it gives water, not depth), are unavailable, never zero. Results name the provider that was used. No key. |
 | Geocoding | **Photon** (komoot) | Built for search-as-you-type. Nominatim's usage policy forbids autocomplete. No key. |
+| Place search fallback | **Open-Meteo** geocoding, called from the browser | Used only when the server's place search fails (free hosts' shared IPs are often refused). Cities and towns, not street addresses. No key. |
 | Assistant (optional) | **Google Gemini** or **Anthropic** (Claude) | Explains results in plain language. Needs credentials. |
 | Basemap | OpenStreetMap tiles | Configurable through `VITE_TILE_URL` (CARTO's free tiles now require a key). |
 
@@ -415,16 +416,17 @@ See [`.env.example`](.env.example) for the full list. For local development, put
 | `VITE_API_BASE_URL` | empty | Build-time. Empty = same origin. |
 | `VITE_TILE_URL` | OSM tiles | Build-time basemap URL. |
 
-Secrets stay on the server. The frontend only talks to this backend.
+Secrets stay on the server. The frontend talks to this backend, the map tile server and, only when the backend's
+place search fails, directly to Open-Meteo.
 
 ---
 
 ## Testing
 
 ```bash
-cd backend && DJANGO_DEBUG=true python -m pytest     # 231 tests
+cd backend && DJANGO_DEBUG=true python -m pytest     # 232 tests
 cd backend && ruff check . && ruff format --check .
-cd frontend && npm test                               # 96 tests (Vitest + Testing Library)
+cd frontend && npm test                               # 101 tests (Vitest + Testing Library)
 cd frontend && npm run lint && npm run build          # oxlint, tsc strict, Vite build
 ```
 

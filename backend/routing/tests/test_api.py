@@ -106,6 +106,16 @@ def test_geocode_requires_three_characters(client):
     assert response.status_code == 400
 
 
+def test_geocode_failure_is_a_502_after_asking_only_photon(client):
+    """The browser's backup place search starts on this status."""
+    error = ExternalServiceError("Photon geocoding", "service unreachable")
+    with mock.patch("routing.services.geocoding.request_json", side_effect=error) as request:
+        response = client.get("/api/geocode/", {"q": "unreachable place"})
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "upstream_unavailable"
+    assert request.call_count == 1
+
+
 def test_request_json_maps_timeout_to_external_error():
     with mock.patch("routing.services.http.get_session") as session:
         session.return_value.request.side_effect = requests.Timeout()
