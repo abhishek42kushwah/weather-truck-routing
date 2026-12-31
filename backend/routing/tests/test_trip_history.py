@@ -1,5 +1,6 @@
 import copy
 import uuid
+import zoneinfo
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -135,6 +136,17 @@ def test_date_range_is_inclusive_and_uses_the_given_timezone(client, make_trip):
     assert history(client, [trip], analyzed_from="2026-12-28", **chicago)["count"] == 0
     assert history(client, [trip], analyzed_from="2026-12-27", analyzed_to="2026-12-27", **chicago)["count"] == 1
     assert history(client, [trip], analyzed_to="2026-12-27")["count"] == 0
+
+
+@pytest.mark.parametrize("name", ["Asia/Calcutta", "US/Central"])
+def test_older_zone_names_sent_by_browsers_work_without_system_zone_files(client, name):
+    """Chrome reports India as Asia/Calcutta; slim Linux images leave the older names out."""
+    zoneinfo.reset_tzpath(to=())
+    zoneinfo.ZoneInfo.clear_cache()
+    try:
+        assert history(client, [], timezone=name)["count"] == 0
+    finally:
+        zoneinfo.reset_tzpath()
 
 
 def test_risk_and_route_filters(client, make_trip):
