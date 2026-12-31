@@ -14,3 +14,13 @@ except Exception:
     pass
 from config.wsgi import application
 app = application
+
+_wsgi = app
+def app(environ, start_response):
+    orig = environ.get('HTTP_X_VERCEL_ORIGINAL_URL') or environ.get('HTTP_X_ORIGINAL_URL') or ''
+    if orig:
+        from urllib.parse import urlparse
+        environ['PATH_INFO'] = urlparse(orig).path
+    elif environ.get('PATH_INFO','').startswith('/api/index'):
+        environ['PATH_INFO'] = '/api/health/'
+    return _wsgi(environ, start_response)
