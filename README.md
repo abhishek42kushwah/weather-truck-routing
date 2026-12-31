@@ -74,7 +74,7 @@ backend/ (Django 5.2 · Django REST Framework)
   routing/risk/engine.py           pure risk engine (thresholds + load rules), no I/O
   routing/services/routing.py      Valhalla truck routes, alternatives, de-duplication
   routing/services/geocoding.py    Photon search + reverse geocoding
-  routing/services/weather.py      Open-Meteo hourly forecasts, ETA sampling, timezone
+  routing/services/weather.py      Open-Meteo hourly forecasts, ETA sampling, offline timezone lookup
   routing/services/checkpoints.py  checkpoint placement, ETAs, mile coverage
   routing/services/route_risk.py   per-checkpoint evaluation, per-route aggregation
   routing/services/recommendation.py  lexicographic ranking, No Travel exclusion
@@ -114,7 +114,7 @@ responses are cached in Django's cache (routes 30 min, weather 30 min, geocoding
 | Purpose | Provider | Why |
 |---|---|---|
 | Routing | **Valhalla** (FOSSGIS public server) | Real **truck** costing; native `alternates`; per-maneuver times that make checkpoint ETAs reflect road speeds. No key. |
-| Weather | **Open-Meteo** forecast API | Hourly `wind_speed_10m`, `rain`, `showers`, `snowfall` in mph/inches; up to 16 days; many locations per request; resolves timezones. No key. |
+| Weather | **Open-Meteo** forecast API | Hourly `wind_speed_10m`, `rain`, `showers`, `snowfall` in mph/inches; up to 16 days; many locations per request. No key. |
 | Geocoding | **Photon** (komoot) | Built for search-as-you-type. Nominatim's usage policy forbids autocomplete. No key. |
 | Assistant (optional) | **Google Gemini** or **Anthropic** (Claude) | Explains results in plain language. Needs credentials. |
 | Basemap | OpenStreetMap tiles | Configurable through `VITE_TILE_URL` (CARTO's free tiles now require a key). |
@@ -177,7 +177,7 @@ A strict lexicographic comparison, with no weighted score:
 | **Rain intensity** | Open-Meteo `rain + showers` (large-scale + convective), the accumulation over the preceding hour = in/hr. If either part is missing, the checkpoint is unavailable. The sum is rounded to 6 decimals only to remove floating-point noise at the thresholds. |
 | **Value at ETA** | Wind is interpolated linearly between hours. Rain and snow use the hourly accumulation whose interval contains the ETA. |
 | **ETAs** | Valhalla's per-maneuver travel times, spread along each maneuver's geometry. ETAs **do not include rest breaks or HOS limits**. |
-| **Departure timezone** | The entered date/time is read as **local time at the origin** (timezone from Open-Meteo). All ETAs are shown in that timezone. |
+| **Departure timezone** | The entered date/time is read as **local time at the origin** (timezone looked up offline with `tzfpy`). All ETAs are shown in that timezone. |
 | **Departure window** | From now (30 min grace) up to 14 days ahead. Checkpoints reached after the forecast horizon (23:00 UTC on day 16) are marked unavailable, **never filled with other data**. |
 | **Fewer than 3 routes** | If Valhalla returns fewer alternates, the app asks it for preference variants (shortest distance, a different corridor forced by closing points on the primary route, avoid tolls, fewer highways). Each is a real engine result with a label saying how it was made. Near-duplicates (≥ 85% of road miles in common) are dropped. If 3 distinct routes still aren't found, the UI says so. |
 | **Heatmap time axis** | The slider runs from T+0 (the departure hour) to T+48 h. Frames sit on whole hours. The map also shows where the truck is expected to be at that clock time. |
@@ -421,7 +421,7 @@ Secrets stay on the server. The frontend only talks to this backend.
 ## Testing
 
 ```bash
-cd backend && DJANGO_DEBUG=true python -m pytest     # 216 tests
+cd backend && DJANGO_DEBUG=true python -m pytest     # 221 tests
 cd backend && ruff check . && ruff format --check .
 cd frontend && npm test                               # 96 tests (Vitest + Testing Library)
 cd frontend && npm run lint && npm run build          # oxlint, tsc strict, Vite build

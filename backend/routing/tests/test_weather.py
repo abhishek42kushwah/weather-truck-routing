@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from routing.risk.engine import classify_rain
+from routing.services import weather
 from routing.services.weather import ceil_hour, floor_hour, forecast_limit, parse_series
 from routing.tests.factories import series
 
@@ -86,3 +87,21 @@ def test_hour_rounding_helpers():
 def test_forecast_limit_is_within_provider_range():
     now = datetime(2026, 12, 28, 15, 30, tzinfo=UTC)
     assert forecast_limit(now) == datetime(2027, 1, 12, 23, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "point, zone",
+    [
+        ((41.88, -87.63), "America/Chicago"),
+        ((39.74, -104.99), "America/Denver"),
+        ((33.45, -112.07), "America/Phoenix"),  # no daylight saving time
+        ((47.61, -122.33), "America/Los_Angeles"),
+        ((23.26, 77.41), "Asia/Kolkata"),
+    ],
+)
+def test_timezone_is_resolved_without_the_forecast_provider(monkeypatch, point, zone):
+    def offline(*args, **kwargs):
+        raise AssertionError("no request expected")
+
+    monkeypatch.setattr(weather, "request_json", offline)
+    assert weather.get_timezone(point) == zone

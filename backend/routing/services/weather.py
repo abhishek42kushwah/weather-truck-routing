@@ -28,6 +28,7 @@ from datetime import UTC, datetime, timedelta
 
 from django.conf import settings
 from django.core.cache import cache
+from tzfpy import get_tz
 
 from routing.exceptions import ExternalServiceError
 from routing.services.geo import LatLon
@@ -41,7 +42,6 @@ FORECAST_DAYS = 16  # Open-Meteo's maximum forecast range
 CHUNK_SIZE = 50  # locations per request (keeps URLs well under common limits)
 MAX_PARALLEL_REQUESTS = 4
 WEATHER_CACHE_SECONDS = 30 * 60
-TIMEZONE_CACHE_SECONDS = 7 * 24 * 60 * 60
 COORD_DECIMALS = 2  # ~1 km; far finer than any forecast model grid
 
 
@@ -190,19 +190,6 @@ def parse_series(location: dict) -> HourlySeries:
 
 
 def get_timezone(point: LatLon) -> str:
-    """IANA timezone name at a location (Open-Meteo resolves it with timezone=auto)."""
-    p = snap(point)
-    key = f"tz:{p[0]},{p[1]}"
-    cached = cache.get(key)
-    if cached:
-        return cached
-    body = request_json(
-        PROVIDER,
-        "GET",
-        f"{settings.OPEN_METEO_URL}/v1/forecast",
-        params={"latitude": p[0], "longitude": p[1], "timezone": "auto", "forecast_days": 1},
-        timeout=10,
-    )
-    tz = body.get("timezone") or "UTC"
-    cache.set(key, tz, TIMEZONE_CACHE_SECONDS)
-    return tz
+    """IANA timezone name at a location, looked up offline so it can't fail with the forecast provider."""
+    lat, lon = point
+    return get_tz(lon, lat) or "UTC"
