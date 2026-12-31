@@ -10,7 +10,7 @@ try:
     _err=None
 except Exception:
     _wsgi=None; _err=traceback.format_exc()
-def app(environ, start_response):
+def application(environ, start_response):
     if _err:
         start_response('500 Internal Server Error',[('Content-Type','text/plain')]); return [_err.encode()]
     orig=environ.get('HTTP_X_VERCEL_ORIGINAL_URL','')
